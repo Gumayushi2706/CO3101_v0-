@@ -22,7 +22,7 @@ from src.config import (
     RRF_TOP_N,
     RRF_K,
 )
-from src.schemas import Chunk, Evidence, RagResponse, ChatMessage
+from src.schemas import Chunk, Evidence, RagResponse
 from src.ingestion.loader import DocumentLoader
 from src.ingestion.chunker import SlidingWindowChunker
 from src.retrieval import (
@@ -97,9 +97,6 @@ class RagPipeline:
         self.bm25_retriever = BM25Retriever()
         self.reranker = RerankerEngine()
         self.llm_client = llm_client or LLMClient()
-
-        # In-memory session history for conversational multi-turn understanding
-        self.sessions: Dict[str, List[Dict[str, str]]] = {}
 
         # Load existing index on disk and sync BM25
         self.vector_store.load()
@@ -212,11 +209,6 @@ class RagPipeline:
         print(f"[Pipeline] Đã xóa phân vùng '{partition}' ({removed_count} chunks).")
         return removed_count
 
-    def clear_session(self, session_id: str):
-        """Clears memory for a specific chat session."""
-        if session_id in self.sessions:
-            del self.sessions[session_id]
-
     def query(
         self,
         question: str,
@@ -224,21 +216,15 @@ class RagPipeline:
         similarity_threshold: Optional[float] = None,
         model_name: Optional[str] = None,
         gemini_key: Optional[str] = None,
-        session_id: Optional[str] = None,
         partition: Optional[str] = None,
     ) -> RagResponse:
         """
         Executes the 5-step RAG pipeline for a given user query:
         F: (D, q) -> (a, E)
         Thread-safe: allows per-query parameter overrides without mutating global instance state.
-        Supports multi-turn conversation memory when session_id is provided.
         Supports targeted partition/collection retrieval filtering.
         """
         start_time = time.time()
-        raw_question = question
-
-        # Lấy lịch sử hội thoại nếu có phiên làm việc
-        history = self.sessions.get(session_id, []) if session_id else []
 
         # Step 0: Chuẩn hóa câu hỏi
         normalized_q = clean_and_normalize_query(question)
@@ -251,20 +237,7 @@ class RagPipeline:
                 model_name=model_name or self.llm_client.model_name,
             )
 
-        # Step 0.5: Contextual Query Rewriting cho hội thoại đa lượt
         search_query = normalized_q
-        rewritten_q_result = None
-        if history and len(history) > 0:
-            try:
-                candidate_rewritten = active_llm.rewrite_query(normalized_q, history)
-                if candidate_rewritten and candidate_rewritten.strip():
-                    cleaned_rewritten = clean_and_normalize_query(candidate_rewritten)
-                    if cleaned_rewritten and cleaned_rewritten != normalized_q:
-                        search_query = cleaned_rewritten
-                        rewritten_q_result = search_query
-                        print(f"[QueryRewriter] Tối ưu: '{normalized_q}' -> '{search_query}'")
-            except Exception:
-                pass
 
         raw_k = top_k if (top_k is not None and top_k > 0) else self.top_k
         k = min(5, max(1, raw_k))
@@ -272,8 +245,7 @@ class RagPipeline:
 
         if not normalized_q:
             return RagResponse(
-                question=raw_question,
-                rewritten_query=None,
+                question=question,
                 answer="Vui lòng nhập câu hỏi hợp lệ.",
                 evidences=[],
                 latency_seconds=0.0,
@@ -285,9 +257,10 @@ class RagPipeline:
                 partition_used=partition or "all",
             )
 
-        # Step 1: BGE-M3 Dense Search qua FAISS HNSW (Mỗi bên lấy 15 chunks)
+        # Step 1: BGE-M3 Dense Search qua FAISS HNSW + lọc ngưỡng Cosine Similarity
         query_embedding = self.embedding_engine.embed_query(search_query)
-        dense_chunks = self.vector_store.search(query_embedding, top_k=self.vector_top_k, partition=partition)
+        raw_dense_chunks = self.vector_store.search(query_embedding, top_k=self.vector_top_k, partition=partition)
+        dense_chunks = filter_and_reorder_contexts(raw_dense_chunks, threshold=threshold)
         dense_count = len(dense_chunks)
 
         # Step 2: BM25 Sparse Lexical Search (Mỗi bên lấy 15 chunks)
@@ -304,18 +277,17 @@ class RagPipeline:
         )
         fused_count = len(fused_candidates)
 
-        # Step 4: Rerank với Cross-Encoder BAAI/bge-reranker-v2-m3 trên Top 10 ứng viên
+        # Step 4: Rerank với Cross-Encoder BAAI/bge-reranker-v2-m3 và lấy Top-k (như File 3)
         if fused_candidates:
             reranked_pairs = self.reranker.rerank(
                 query=search_query,
                 candidates=fused_candidates,
-                top_k=len(fused_candidates),
+                top_k=k,
             )
+            valid_chunks = []
             for chunk, score in reranked_pairs:
                 chunk.score = score
-
-            ranked_chunks = [c for c, _ in reranked_pairs]
-            valid_chunks = filter_and_reorder_contexts(ranked_chunks, threshold=threshold)[:k]
+                valid_chunks.append(chunk)
             filtered_count = len(valid_chunks)
 
             # Tập bằng chứng minh bạch E
@@ -343,15 +315,9 @@ class RagPipeline:
             )
             model_used = "Relevance-Threshold-Filter"
         else:
-            # Chuyển đổi lịch sử sang đối tượng ChatMessage cho prompt
-            chat_history_objs = [
-                ChatMessage(role=m["role"], content=m["content"]) for m in history
-            ] if history else None
-
             user_prompt = build_rag_prompt(
                 question=search_query,
                 context_chunks=valid_chunks,
-                conversation_history=chat_history_objs,
             )
 
             raw_answer, model_used = active_llm.generate_response(
@@ -360,21 +326,10 @@ class RagPipeline:
             )
             final_answer = raw_answer
 
-        # Ghi nhận lượt trao đổi vào bộ nhớ phiên
-        if session_id:
-            if session_id not in self.sessions:
-                self.sessions[session_id] = []
-            self.sessions[session_id].append({"role": "user", "content": raw_question})
-            self.sessions[session_id].append({"role": "assistant", "content": final_answer})
-            # Giữ tối đa 10 lượt gần nhất để tiết kiệm bộ nhớ
-            if len(self.sessions[session_id]) > 20:
-                self.sessions[session_id] = self.sessions[session_id][-20:]
-
         latency = time.time() - start_time
 
         return RagResponse(
             question=question,
-            rewritten_query=rewritten_q_result,
             answer=final_answer,
             evidences=evidences,
             latency_seconds=round(latency, 3),

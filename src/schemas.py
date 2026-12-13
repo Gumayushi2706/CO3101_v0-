@@ -42,19 +42,12 @@ class Evidence(BaseModel):
         }
 
 
-class ChatMessage(BaseModel):
-    """Single turn message in conversational memory."""
-    role: str = Field(..., description="'user' or 'assistant'")
-    content: str = Field(..., description="Message text content")
-
-
 class RagResponse(BaseModel):
     """
     Mathematical mapping output: F: (D, q) -> (a, E)
     Contains the answer, transparent evidence set, and operational telemetry.
     """
     question: str = Field(..., description="Original user query q")
-    rewritten_query: Optional[str] = Field(None, description="Contextual standalone rewritten query (if multi-turn)")
     answer: str = Field(..., description="Generated natural language answer a")
     evidences: List[Evidence] = Field(default_factory=list, description="Transparent citation evidence set E")
     latency_seconds: float = Field(0.0, description="End-to-end execution latency in seconds")
@@ -64,3 +57,120 @@ class RagResponse(BaseModel):
     fused_count: int = Field(10, description="Total chunks selected after fusion (top 10)")
     filtered_count: int = Field(0, description="Number of chunks retained after tau thresholding")
     partition_used: Optional[str] = Field("all", description="Target partition used for search filtering")
+
+
+# ---------------------------------------------------------------------------
+# API Request & Response Contracts
+# ---------------------------------------------------------------------------
+
+
+class QueryRequest(BaseModel):
+    question: str
+    top_k: Optional[int] = Field(None, ge=1, le=20)
+    similarity_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    model_name: Optional[str] = None
+    gemini_key: Optional[str] = None
+    partition: Optional[str] = "all"
+
+
+class CreatePartitionRequest(BaseModel):
+    name: str
+
+
+class ConfigUpdateRequest(BaseModel):
+    chunk_size: Optional[int] = Field(None, ge=100, le=10000)
+    chunk_overlap: Optional[int] = Field(None, ge=0, le=2000)
+    top_k: Optional[int] = Field(None, ge=1, le=20)
+    similarity_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    vector_top_k: Optional[int] = Field(None, ge=1, le=100)
+    bm25_top_k: Optional[int] = Field(None, ge=1, le=100)
+    rrf_top_n: Optional[int] = Field(None, ge=1, le=100)
+    model_name: Optional[str] = None
+    gemini_key: Optional[str] = None
+
+
+class StatusMessageResponse(BaseModel):
+    status: str
+    message: str
+
+
+class StatsResponse(BaseModel):
+    raw_files_count: int
+    vector_count: int
+    bm25_count: int
+    chunk_size: int
+    chunk_overlap: int
+    top_k: int
+    similarity_threshold: float
+    vector_top_k: int
+    bm25_top_k: int
+    rrf_top_n: int
+    embedding_model: str
+    embedding_dim: int
+    hnsw_m: int
+    hnsw_ef_construction: int
+    hnsw_ef_search: int
+    current_model: str
+
+
+class PartitionInfo(BaseModel):
+    id: str
+    name: str
+    is_default: bool
+    is_all: bool
+    file_count: int
+    vector_count: int
+
+
+class PartitionsResponse(BaseModel):
+    partitions: List[PartitionInfo]
+
+
+class DeletePartitionResponse(BaseModel):
+    status: str
+    message: str
+    removed_chunks: int
+    total_vectors: int
+
+
+class DocumentInfo(BaseModel):
+    name: str
+    partition: str
+    extension: str
+    size_kb: float
+    modified_time: str
+    is_indexed: bool
+
+
+class DocumentsListResponse(BaseModel):
+    documents: List[DocumentInfo]
+
+
+class UploadDocumentsResponse(BaseModel):
+    status: str
+    partition: str
+    uploaded_files: List[str]
+    new_chunks: int
+    total_vectors: int
+
+
+class DeleteDocumentResponse(BaseModel):
+    status: str
+    message: str
+    removed_chunks: int
+    total_vectors: int
+
+
+class IncrementalIndexResponse(BaseModel):
+    status: str
+    new_files: int
+    new_chunks: int
+    duration_seconds: float
+    total_vectors: int
+
+
+class RebuildIndexResponse(BaseModel):
+    status: str
+    chunks_indexed: int
+    duration_seconds: float
+    total_vectors: int

@@ -3,7 +3,6 @@ Lightweight Cross-Encoder Reranker for CO3101 RAG.
 Uses BAAI/bge-reranker-v2-m3 for precise token-level relevance scoring.
 """
 
-import math
 from typing import List, Tuple
 import torch
 from sentence_transformers import CrossEncoder
@@ -36,8 +35,7 @@ class RerankerEngine:
     def rerank(self, query: str, candidates: List[Chunk], top_k: int = 4) -> List[Tuple[Chunk, float]]:
         """
         Reranks candidate chunks with respect to the query using CrossEncoder.
-        Normalizes scores to [0.0, 1.0] via sigmoid function.
-        Returns top_k (Chunk, score) pairs sorted by relevance.
+        Returns top_k (Chunk, raw_score) pairs sorted by relevance.
         """
         if not candidates:
             return []
@@ -48,14 +46,8 @@ class RerankerEngine:
         if hasattr(raw_scores, "tolist"):
             raw_scores = raw_scores.tolist()
 
-        # Sigmoid normalization: 1 / (1 + exp(-s))
-        norm_scores = []
-        for s in raw_scores:
-            val = float(s)
-            sig = 1.0 / (1.0 + math.exp(-val)) if -50 <= val <= 50 else (1.0 if val > 50 else 0.0)
-            norm_scores.append(sig)
-
-        scored = list(zip(candidates, norm_scores))
+        scores = [float(s) for s in raw_scores]
+        scored = list(zip(candidates, scores))
         scored.sort(key=lambda x: x[1], reverse=True)
         return scored[:top_k]
 

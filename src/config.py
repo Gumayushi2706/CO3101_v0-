@@ -83,7 +83,7 @@ RERANKER_MODEL_NAME: str = os.getenv("RERANKER_MODEL_NAME", "BAAI/bge-reranker-v
 # ==========================================
 # 5. LLM Generation
 # ==========================================
-LLM_MODEL_NAME: str = os.getenv("LLM_MODEL_NAME", "gemini-3.5-flash-lite")
+LLM_MODEL_NAME: str = os.getenv("LLM_MODEL_NAME", "gemini-3.8-flash")
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 
 TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))

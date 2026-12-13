@@ -1,17 +1,21 @@
 """
 Lightweight In-Memory BM25 Lexical Retriever for CO3101 RAG.
-Provides sparse lexical matching over document chunks using BM25Plus.
+Provides sparse lexical matching over document chunks using BM25Okapi
+and Vietnamese word_tokenize (underthesea).
 """
 
-import re
 from typing import List, Tuple, Set, Optional
-from rank_bm25 import BM25Plus
+from rank_bm25 import BM25Okapi
+from underthesea import word_tokenize
 from src.schemas import Chunk
 
 
 def tokenize_text(text: str) -> List[str]:
-    """Tokenizes text into lowercase alphanumeric tokens."""
-    return re.findall(r"\w+", (text or "").lower())
+    """Tokenizes Vietnamese text into lowercase word tokens using underthesea."""
+    cleaned = (text or "").strip().lower()
+    if not cleaned:
+        return []
+    return word_tokenize(cleaned)
 
 
 class BM25Retriever:
@@ -20,12 +24,12 @@ class BM25Retriever:
     def __init__(self, chunks: List[Chunk] = None):
         self.chunks: List[Chunk] = []
         self.token_sets: List[Set[str]] = []
-        self.bm25: BM25Plus = None
+        self.bm25: BM25Okapi = None
         if chunks:
             self.fit(chunks)
 
     def fit(self, chunks: List[Chunk]):
-        """Builds BM25Plus index over a list of chunks."""
+        """Builds BM25Okapi index over a list of chunks."""
         self.chunks = list(chunks)
         if not self.chunks:
             self.bm25 = None
@@ -33,7 +37,7 @@ class BM25Retriever:
             return
         token_lists = [tokenize_text(c.content) for c in self.chunks]
         self.token_sets = [set(tl) for tl in token_lists]
-        self.bm25 = BM25Plus(token_lists)
+        self.bm25 = BM25Okapi(token_lists)
 
     @property
     def count(self) -> int:

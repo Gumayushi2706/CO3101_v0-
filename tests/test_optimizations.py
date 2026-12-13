@@ -72,41 +72,26 @@ print(f"[6] Reranker Top Match: {rerank_scored[0][0].id} (Score: {rerank_scored[
 assert rerank_scored[0][0].id == "bm1", "Reranker failed to rank relevant chunk first"
 print("-> Cross-Encoder Reranking: PASS")
 
-# 7. Test Contextual Query Rewriter Fallback & Functionality
-from src.generation.llm_client import LLMClient
-client = LLMClient(gemini_api_key="")
-# Without history, query must be unchanged
-res_empty_hist = client.rewrite_query("Nó có bao nhiêu tín chỉ?", [])
-assert res_empty_hist == "Nó có bao nhiêu tín chỉ?", "Should return original query when history is empty"
-# Test with dummy history when API key is present or offline
-dummy_hist = [
-    {"role": "user", "content": "Môn học CO3101 là gì?"},
-    {"role": "assistant", "content": "CO3101 là môn Đồ án tổng hợp."},
-]
-res_rewritten = client.rewrite_query("Nó có bao nhiêu tín chỉ?", dummy_hist)
-print(f"[7] Contextual Query Rewriter Output: '{res_rewritten}'")
-assert isinstance(res_rewritten, str) and len(res_rewritten) > 0, "Query rewriter output must be non-empty string"
-print("-> Contextual Query Rewriter: PASS")
-
-# 8. Test DocumentLoader with PyMuPDF
+# 7. Test DocumentLoader with PyMuPDF
 from src.ingestion.loader import DocumentLoader
 loader = DocumentLoader()
 pdf_path = "Demo_1.pdf" if os.path.exists("Demo_1.pdf") else ("Slide.pdf" if os.path.exists("Slide.pdf") else None)
 if pdf_path:
     pages = loader.load_file(pdf_path)
-    print(f"[8] Loaded {len(pages)} pages from {pdf_path}")
+    print(f"[7] Loaded {len(pages)} pages from {pdf_path}")
     assert len(pages) > 0, "PDF loading failed, 0 pages loaded"
     print("-> PyMuPDF Document Loader: PASS")
 else:
-    print("[8] No PDF sample found, skipping PDF test")
+    print("[7] No PDF sample found, skipping PDF test")
 
-# 9. Test Missing API Key Handling
+# 8. Test Missing API Key Handling
+from src.generation.llm_client import LLMClient
 client_no_key = LLMClient(gemini_api_key="")
 chunk_sample = Chunk(id="test_c1", content="Nội dung kiểm thử trích xuất.", source="tailieu.pdf", page=1, score=0.88)
 ans, model = client_no_key.generate_response(prompt="Test prompt", context_chunks_for_fallback=[chunk_sample])
-print(f"[9] Missing Key Handler Model: '{model}'")
+print(f"[8] Missing Key Handler Model: '{model}'")
 assert "API Key" in ans and "GEMINI_API_KEY" in ans, "Should inform user about missing API key without extra symbols"
 assert model == "Extractive-Fallback (No API Key)", f"Expected model 'Extractive-Fallback (No API Key)', got '{model}'"
 print("-> Missing API Key Graceful Extractive Response: PASS")
 
-print("\n=== ALL 9 CORE PIPELINE TESTS PASSED WITH 100% SUCCESS ===")
+print("\n=== ALL 8 CORE PIPELINE TESTS PASSED WITH 100% SUCCESS ===")

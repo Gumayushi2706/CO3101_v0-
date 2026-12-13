@@ -20,9 +20,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const chatPartitionSelect = document.getElementById('chatPartitionSelect');
   const clearChatBtn = document.getElementById('clearChatBtn');
 
-  // Multi-turn session ID
-  let currentSessionId = 'session_' + Math.random().toString(36).substring(2, 10);
-
   // Docs & Partition elements
   const dropzone = document.getElementById('dropzone');
   const fileInput = document.getElementById('fileInput');
@@ -285,7 +282,7 @@ document.addEventListener('DOMContentLoaded', () => {
     appendTypingIndicator();
 
     try {
-      const selectedModel = 'gemini-3.5-flash-lite';
+      const selectedModel = 'gemini-3.8-flash';
       const selectedPartition = chatPartitionSelect ? chatPartitionSelect.value : 'all';
       const res = await fetch('/api/query', {
         method: 'POST',
@@ -293,7 +290,6 @@ document.addEventListener('DOMContentLoaded', () => {
         body: JSON.stringify({
           question: text,
           model_name: selectedModel,
-          session_id: currentSessionId,
           partition: selectedPartition,
         })
       });
@@ -361,10 +357,6 @@ document.addEventListener('DOMContentLoaded', () => {
   clearChatBtn.addEventListener('click', () => {
     messagesList.innerHTML = '';
     if (welcomeCard) welcomeCard.style.display = 'block';
-    if (currentSessionId) {
-      fetch('/api/chat/history/' + currentSessionId, { method: 'DELETE' }).catch(() => {});
-    }
-    currentSessionId = 'session_' + Math.random().toString(36).substring(2, 10);
     showToast('Đã xóa toàn bộ cuộc hội thoại', 'info');
   });
 
@@ -771,7 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
           vector_top_k: 15,
           bm25_top_k: 15,
           rrf_top_n: 10,
-          model_name: 'gemini-3.5-flash-lite',
+          model_name: 'gemini-3.8-flash',
         };
 
         const res = await fetch('/api/config', {
