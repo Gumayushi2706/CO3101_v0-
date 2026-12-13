@@ -27,7 +27,7 @@ from src.ingestion.loader import DocumentLoader
 from src.ingestion.chunker import SlidingWindowChunker
 from src.retrieval import (
     EmbeddingEngine,
-    HNSWVectorStore,
+    QdrantVectorStore,
     BM25Retriever,
     RerankerEngine,
     filter_and_reorder_contexts,
@@ -91,9 +91,9 @@ class RagPipeline:
         self.loader = DocumentLoader()
         self.chunker = SlidingWindowChunker(chunk_size=self.chunk_size, chunk_overlap=self.chunk_overlap)
 
-        # Core engines: BGE-M3 Dense + HNSW + BM25 Sparse + Cross-Encoder Reranker
+        # Core engines: BGE-M3 Dense + Qdrant HNSW + BM25 Sparse + Cross-Encoder Reranker
         self.embedding_engine = embedding_engine or EmbeddingEngine()
-        self.vector_store = HNSWVectorStore(dim=self.embedding_engine.dimension)
+        self.vector_store = QdrantVectorStore(dim=self.embedding_engine.dimension)
         self.bm25_retriever = BM25Retriever()
         self.reranker = RerankerEngine()
         self.llm_client = llm_client or LLMClient()
@@ -257,7 +257,7 @@ class RagPipeline:
                 partition_used=partition or "all",
             )
 
-        # Step 1: BGE-M3 Dense Search qua FAISS HNSW + lọc ngưỡng Cosine Similarity
+        # Step 1: BGE-M3 Dense Search qua Qdrant HNSW + lọc ngưỡng Cosine Similarity
         query_embedding = self.embedding_engine.embed_query(search_query)
         raw_dense_chunks = self.vector_store.search(query_embedding, top_k=self.vector_top_k, partition=partition)
         dense_chunks = filter_and_reorder_contexts(raw_dense_chunks, threshold=threshold)

@@ -1,6 +1,6 @@
 # Hệ thống Hỏi - Đáp trên Tài liệu dựa trên RAG (CO3101)
 
-Hệ thống hỏi - đáp tài liệu tiếng Việt & song ngữ (`PDF`, `DOCX`, `TXT`) sử dụng **Hybrid Search** (`BGE-M3` + `FAISS HNSW` + `BM25Okapi` + `Underthesea`), dung hợp **RRF**, tái xếp hạng **Cross-Encoder**, sinh câu trả lời chống ảo giác với **Google Gemini (`gemini-3.8-flash`)** và phục vụ qua **FastAPI + Web SPA**.
+Hệ thống hỏi - đáp tài liệu tiếng Việt & song ngữ (`PDF`, `DOCX`, `TXT`) sử dụng **Hybrid Search** (`BGE-M3` + `Qdrant HNSW` + `BM25Okapi` + `Underthesea`), dung hợp **RRF**, tái xếp hạng **Cross-Encoder**, sinh câu trả lời chống ảo giác với **Google Gemini (`gemini-3.8-flash`)** và phục vụ qua **FastAPI + Web SPA**.
 
 ---
 
@@ -63,11 +63,11 @@ python tests/test_optimizations.py
 Hệ thống hiện thực ánh xạ $F : (D, q) \mapsto (a, E)$:
 
 ```text
-[Tài liệu D] ──> [Loader (PyMuPDF/DOCX/TXT, NFC) & Chunker (900/100)] ──> [FAISS HNSW & BM25Okapi]
+[Tài liệu D] ──> [Loader (PyMuPDF/DOCX/TXT, NFC) & Chunker (900/100)] ──> [Qdrant HNSW & BM25Okapi]
                                                                                      │
 [Câu hỏi q] ──> [Chuẩn hóa NFC & Dọn dấu câu]                                       │
       │                                                                              │
-      ├──> Dense Search (BGE-M3 + FAISS HNSW) ──> Top 15 ──> Lọc ngưỡng (tau >= 0.50)┼──┐
+      ├──> Dense Search (BGE-M3 + Qdrant HNSW) ──> Top 15 ──> Lọc ngưỡng (tau >= 0.50)┼──┐
       └──> Sparse Search (BM25Okapi + Underthesea) ────────> Top 15 ─────────────────┼──┘
                                                                                      ▼
                                                 [Reciprocal Rank Fusion (RRF, k=60)] ──> Top 10
@@ -80,7 +80,7 @@ Hệ thống hiện thực ánh xạ $F : (D, q) \mapsto (a, E)$:
 ```
 
 1. **Tiền xử lý & Phân đoạn:** Chuẩn hóa Unicode NFC, trích xuất bảng biểu PDF sang Markdown Table (PyMuPDF), cắt đoạn theo Sliding Window (`chunk_size=900`, `chunk_overlap=100`, dò lùi 60 ký tự giữ ranh giới câu).
-2. **Truy hồi lai (Hybrid Retrieval):** Nhánh Dense (`BAAI/bge-m3`, chuẩn hóa $L_2$, `FAISS IndexHNSWFlat` với $M=16, efC=200, efS=50$) lọc theo ngưỡng Cosine $\tau \ge 0.50$; nhánh Sparse dùng `BM25Okapi` kết hợp tách từ tiếng Việt `underthesea`.
+2. **Truy hồi lai (Hybrid Retrieval):** Nhánh Dense (`BAAI/bge-m3`, chuẩn hóa $L_2$, `Qdrant` cấu hình HNSW $M=16, efC=200, efS=50$, lọc theo Payload Filter) lọc theo ngưỡng Cosine $\tau \ge 0.50$; nhánh Sparse dùng `BM25Okapi` kết hợp tách từ tiếng Việt `underthesea`.
 3. **Dung hợp RRF & Reranking:** Gộp hai nhánh bằng RRF ($k=60$) lấy Top-10, sau đó dùng Cross-Encoder `BAAI/bge-reranker-v2-m3` (raw score) chọn Top-3 bằng chứng $E$.
 4. **Sinh câu trả lời chống ảo giác:** Đưa Top-3 bằng chứng vào `gemini-3.8-flash` (`temperature=0.1`) kèm System Prompt ép chỉ trả lời từ ngữ cảnh và gắn nhãn trích dẫn `[1]`, `[2]`, `[3]`.
 
@@ -91,13 +91,13 @@ Hệ thống hiện thực ánh xạ $F : (D, q) \mapsto (a, E)$:
 ```text
 CO3101/
 ├── data/raw/                  # Tài liệu nguồn (PDF, DOCX, TXT) và các thư mục phân vùng con
-├── storage/faiss_index/       # Chỉ mục FAISS lưu trữ cục bộ (index.bin, metadata.json)
+├── storage/qdrant/            # Cơ sở dữ liệu vector Qdrant lưu trữ cục bộ
 ├── src/
 │   ├── config.py              # Cấu hình tập trung siêu tham số & biến môi trường (.env)
 │   ├── schemas.py             # Pydantic v2 Request/Response Contracts
 │   ├── pipeline.py            # RagPipeline điều phối Ingestion & 5-Step Query Pipeline
 │   ├── ingestion/             # loader.py, chunker.py
-│   ├── retrieval/             # embedding.py, hnsw_index.py, bm25_search.py, post_processing.py, reranker.py
+│   ├── retrieval/             # embedding.py, qdrant_store.py, bm25_search.py, post_processing.py, reranker.py
 │   ├── generation/            # llm_client.py (Google GenAI SDK + Extractive Fallback)
 │   └── ui/
 │       ├── server.py          # FastAPI app, lifespan, app.state, CORSMiddleware, ServiceError handler

@@ -35,18 +35,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 STORAGE_DIR = BASE_DIR / "storage"
-FAISS_STORAGE_DIR = STORAGE_DIR / "faiss_index"
+QDRANT_STORAGE_DIR = STORAGE_DIR / "qdrant"
+QDRANT_COLLECTION_NAME: str = os.getenv("QDRANT_COLLECTION_NAME", "co3101_chunks")
 
 # Load environment variables from .env in project root
 load_dotenv(BASE_DIR / ".env")
 
 # Ensure essential directories exist
 RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-FAISS_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-
-# File paths for FAISS index persistence
-INDEX_FILE_PATH = FAISS_STORAGE_DIR / "index.bin"
-METADATA_FILE_PATH = FAISS_STORAGE_DIR / "metadata.json"
+QDRANT_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 # ==========================================
 # 1. Text Chunking (Sliding Window)
@@ -63,7 +60,7 @@ BATCH_SIZE: int = int(os.getenv("BATCH_SIZE", "32"))
 NORMALIZE_L2: bool = True
 
 # ==========================================
-# 3. HNSW Vector Indexing (faiss.IndexHNSWFlat)
+# 3. HNSW Vector Indexing (Qdrant Embedded)
 # ==========================================
 HNSW_M: int = int(os.getenv("HNSW_M", "16"))
 HNSW_EF_CONSTRUCTION: int = int(os.getenv("HNSW_EF_CONSTRUCTION", "200"))

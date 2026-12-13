@@ -1,0 +1,175 @@
+\documentclass[11pt,a4paper]{article}
+
+% Cau hinh tieng Viet & phong chu Times dong nhat voi Phan_Cong_Cong_Viec
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{mathptmx}
+
+\usepackage[top=2.2cm, bottom=2.2cm, left=2.0cm, right=1.8cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{enumitem}
+
+\definecolor{bkbblue}{rgb}{0.0, 0.0, 0.7}
+\definecolor{lightgray}{RGB}{245, 247, 250}
+\definecolor{darkgray}{HTML}{262626}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    urlcolor=bkbblue,
+    pdftitle={Anh xa Codebase CO3101 RAG voi 3 Tai lieu Huong dan},
+}
+
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\slshape\color{darkgray}Khoa Khoa học và Kĩ thuật máy tính}
+\fancyhead[R]{\small\slshape\color{darkgray}Đồ án Tổng hợp (CO3101)}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyfoot[L]{\small\slshape\color{darkgray}Bảng Ánh Xạ Codebase -- Tài Liệu Hướng Dẫn (CO3101 RAG)}
+\fancyfoot[R]{\small\slshape\color{darkgray}Trang \thepage}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\linespread{1.15}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.28}
+\sloppy
+\emergencystretch=3em
+
+\begin{document}
+
+\begin{center}
+    {\large \textbf{ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH -- TRƯỜNG ĐẠI HỌC BÁCH KHOA}}\\[3pt]
+    {\normalsize \textbf{KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH}}\\[8pt]
+    {\LARGE \bfseries \color{bkbblue} BẢNG ÁNH XẠ CODEBASE CO3101 -- TÀI LIỆU HƯỚNG DẪN}\\[4pt]
+    {\large \textbf{Hệ thống Hỏi -- Đáp Tài liệu RAG (Hybrid Search + Cross-Encoder Rerank + FastAPI)}}\\[6pt]
+    \rule{0.92\textwidth}{0.6pt}
+\end{center}
+
+\section{Tổng quan mức độ bám sát}
+Cốt lõi của hệ thống RAG và lớp phục vụ Web API trong project (\texttt{CO3101}) bám sát kiến trúc và phương pháp trình bày trong 3 tài liệu gốc:
+\begin{itemize}[leftmargin=1.5em, itemsep=3pt]
+    \item \textbf{Tiền xử lý \& Chunking}: Chuẩn hóa Unicode NFC tiếng Việt và chia đoạn giữ ngữ cảnh bằng \texttt{chunk\_overlap}.
+    \item \textbf{Embedding \& Vector Index}: Nhúng bằng \texttt{BAAI/bge-m3} chuẩn hóa L2 (\texttt{NORMALIZE\_L2=True}), tìm kiếm bằng tích vô hướng (Inner Product $=$ Cosine Similarity) trên HNSW.
+    \item \textbf{Hybrid Search + RRF + Rerank}: Kết hợp Dense Search (lọc ngưỡng $\tau \ge 0.50$) và Sparse Search (\texttt{BM25Okapi} + tách từ \texttt{underthesea}), dung hợp bằng Reciprocal Rank Fusion ($k_{\text{RRF}}=60$), rồi tái xếp hạng bằng Cross-Encoder \texttt{BAAI/bge-reranker-v2-m3} (raw score) lấy Top-3.
+    \item \textbf{Chống ảo giác (Anti-Hallucination)}: Ép LLM (\texttt{gemini-3.8-flash}) chỉ trả lời dựa trên ngữ cảnh được cung cấp và gắn trích dẫn \texttt{[1]}, \texttt{[2]}, \texttt{[3]}.
+    \item \textbf{Web Serving bằng FastAPI}: Tách tầng \texttt{routers/} (4 router, 11 endpoints), \texttt{schemas.py}, \texttt{exceptions.py}, \texttt{dependencies.py}, dùng \texttt{lifespan} + \texttt{app.state}, \texttt{Depends(...)}, \texttt{response\_model}, \texttt{ServiceError} handler, \texttt{UploadFile}, \texttt{run\_in\_threadpool} và \texttt{CORSMiddleware}.
+\end{itemize}
+
+\section{Quy ước đánh số 3 file tài liệu}
+\begin{itemize}[leftmargin=1.5em, itemsep=3pt]
+    \item \textbf{File 1} (113 trang): \textit{Project: Simple RAG System} (trang 1--35) và \textit{Project: Insight into RAG} (trang 36--113).
+    \item \textbf{File 2} (129 trang): \textit{From Notebook to Production: Serving ML Models with FastAPI} (trang 1--30); các phần Docker/VPS/AWS (trang 31--129) không dùng trong project hiện tại.
+    \item \textbf{File 3} (119 trang): Chuỗi \textit{RAG Basics} gồm 6 bài: \textit{Chatbot PDF} (1--31), \textit{Chunking} (32--44), \textit{Embedding \& Semantic Search} (45--58), \textit{Qdrant} (59--74), \textit{Retrieval \& Filtering} (75--92), \textit{Retrieve rồi Rerank} (93--119).
+\end{itemize}
+
+\section{Bảng ánh xạ chi tiết Code -- Tài liệu}
+
+\begin{longtable}{|>{\raggedright\arraybackslash\footnotesize}p{4.9cm}|>{\raggedright\arraybackslash\small}p{5.1cm}|>{\raggedright\arraybackslash\small}p{6.0cm}|}
+\hline
+\normalsize\textbf{File / Hàm trong Code} & \normalsize\textbf{Chức năng đang cài đặt} & \normalsize\textbf{Chỗ cần đọc trong 3 File PDF} \\
+\hline
+\endfirsthead
+\hline
+\normalsize\textbf{File / Hàm trong Code} & \normalsize\textbf{Chức năng đang cài đặt} & \normalsize\textbf{Chỗ cần đọc trong 3 File PDF} \\
+\hline
+\endhead
+\hline
+\endfoot
+
+\texttt{src/ingestion/loader.py}\newline \texttt{normalize\_\allowbreak vietnamese\_\allowbreak text()}\newline \texttt{src/pipeline.py}\newline \texttt{clean\_and\_\allowbreak normalize\_\allowbreak query()} &
+Chuẩn hóa Unicode NFC cho tiếng Việt, dọn khoảng trắng, ký tự xuống dòng, dấu câu lặp ở đầu/cuối câu hỏi. &
+\textbf{File 1}: Trang 24 (Mục IV.3: \texttt{clean\_vietnamese\_text}), Trang 71 (Mục VII.4.3).\newline
+\textbf{File 3}: Trang 14--16 (Bài 1: Chuẩn hóa văn bản trích xuất). \\
+\hline
+
+\texttt{src/ingestion/loader.py}\newline \texttt{DocumentLoader} &
+Nạp tài liệu, tách theo từng trang và gắn metadata (\texttt{source}, \texttt{page}, \texttt{partition}). &
+\textbf{File 1}: Trang 6 (Mục II.2.1 - 1. Document Loading \& Metadata).\newline
+\textbf{File 3}: Trang 16 (Bài 1), Trang 43 (Bài 2 - Mục 3: Quản lý Metadata). \\
+\hline
+
+\texttt{src/ingestion/chunker.py}\newline \texttt{SlidingWindowChunker} &
+Chia nhỏ văn bản (\texttt{chunk\_size=900}, \texttt{chunk\_overlap=100}), lùi tìm ranh giới câu tự nhiên. &
+\textbf{File 1}: Trang 6--8 (Mục II.2.1 - 2. Text Splitting \& Chunk Overlap).\newline
+\textbf{File 3}: Trang 34--36, 42--43 (Bài 2: Chunk Size, Overlap, tránh vỡ ngữ cảnh). \\
+\hline
+
+\texttt{src/retrieval/embedding.py}\newline \texttt{EmbeddingEngine} &
+Nhúng văn bản 1024 chiều bằng \texttt{BAAI/bge-m3} theo batch (\texttt{batch\_size=32}), chuẩn hóa L2 (\texttt{NORMALIZE\_L2=True}). &
+\textbf{File 1}: Trang 8 (Mục II.2.1 - 4. Embedding).\newline
+\textbf{File 3}: Trang 7, 17--18 (Bài 1: BGE-M3 \& lý do tích vô hướng $=$ Cosine); Trang 47--49 (Bài 3: Normalization). \\
+\hline
+
+\texttt{src/retrieval/qdrant\_store.py}\newline \texttt{QdrantVectorStore.initialize\_new()}\newline \texttt{QdrantVectorStore.search()} &
+Chỉ mục Qdrant cục bộ cấu hình HNSW (\texttt{M=16}, \texttt{efC=200}, \texttt{efS=50}), \texttt{Distance.COSINE} và lọc \texttt{partition} qua Payload Filter. &
+\textbf{File 1}: Trang 10 (Mục II.2.2 - 2), Trang 43--45 (Mục III.2: HNSW \& 3 tham số).\newline
+\textbf{File 3}: Trang 63--72 (Bài 4: Qdrant, HNSW \& Distance Metrics), Trang 78--80 (Bài 5: Metadata Filtering). \\
+\hline
+
+\texttt{src/retrieval/\allowbreak post\_processing.py}\newline \texttt{filter\_and\_\allowbreak reorder\_contexts()}\newline \texttt{src/pipeline.py} (Step 1) &
+Lọc các đoạn văn bản từ Dense Search theo ngưỡng Cosine Similarity $\tau \ge 0.50$ để loại nhiễu trước khi gộp. &
+\textbf{File 3}: Trang 54--55 (Bài 3 - Bước 3.4: Sắp xếp \& lọc theo Threshold), Trang 80 (Bài 5: Top-k \& Score Threshold). \\
+\hline
+
+\texttt{src/retrieval/bm25\_search.py}\newline \texttt{tokenize\_text()}\newline \texttt{BM25Retriever} &
+Tìm kiếm từ khóa bằng \texttt{BM25Okapi} kết hợp tách từ tiếng Việt \texttt{underthesea.word\_tokenize}. &
+\textbf{File 1}: Trang 10 (Hybrid Search), Trang 46--48 (Hạn chế Vector Search \& vai trò BM25), Trang 86--87 (Code \texttt{BM25Okapi} + \texttt{underthesea}). \\
+\hline
+
+\texttt{src/retrieval/\allowbreak post\_processing.py}\newline \texttt{reciprocal\_rank\_fusion()} &
+Dung hợp danh sách Dense và Sparse theo công thức $\text{RRF}(d) = \sum \frac{1}{60 + \text{rank}(d)}$ lấy Top-10 ứng viên. &
+\textbf{File 1}: Trang 11 (Thuật toán RRF), Trang 48--49 (Mục IV.2--IV.3), Trang 92 (Code \texttt{\_reciprocal\_rank\_fusion}). \\
+\hline
+
+\texttt{src/retrieval/reranker.py}\newline \texttt{RerankerEngine.rerank()} &
+Tái xếp hạng Top-10 ứng viên bằng Cross-Encoder \texttt{BAAI/bge-reranker-v2-m3} (raw score) và lấy Top-$k$ ($k=3$). &
+\textbf{File 1}: Trang 11--12, Trang 52--54 (Bi-Encoder vs Cross-Encoder \& hình phễu).\newline
+\textbf{File 3}: Trang 49--50 (Bài 3), Trang 97--101, 105--107, 114--117 (Bài 6: Retrieve rồi Rerank, OOM \& latency). \\
+\hline
+
+\texttt{src/generation/llm\_client.py}\newline \texttt{SYSTEM\_PROMPT\_\allowbreak ANTI\_HALLUCINATION}\newline \texttt{format\_context\_chunks()}\newline \texttt{build\_rag\_prompt()} &
+Ràng buộc LLM (\texttt{gemini-3.8-flash}) chỉ trả lời từ ngữ cảnh, từ chối khi thiếu thông tin và gắn nhãn trích dẫn \texttt{[i]}. &
+\textbf{File 1}: Trang 13--14 (Mục II.2.3: Zero-shot Prompt \& Citation), Trang 28 (Mục IV.5: Prompt mẫu).\newline
+\textbf{File 3}: Trang 23--24 (Bài 1: \texttt{SYSTEM\_PROMPT}, \texttt{format\_context}, trả về \texttt{answer} + \texttt{sources}). \\
+\hline
+
+\texttt{src/schemas.py}\newline \texttt{RagResponse}, \texttt{QueryRequest}, \texttt{StatsResponse}, \texttt{DocumentsListResponse}, ... &
+Định nghĩa đầy đủ Request/Response Contract bằng Pydantic (\texttt{BaseModel}, \texttt{Field}) và gắn \texttt{response\_model} cho 11 API endpoints. &
+\textbf{File 2}: Trang 13--14 (Mục V: Kiểm tra đầu vào với Pydantic), Trang 17--19 (Mục VII.1: \texttt{response\_model}). \\
+\hline
+
+\texttt{src/ui/exceptions.py}\newline \texttt{ServiceError} \& subclasses\newline \texttt{src/ui/server.py}\newline \texttt{service\_error\_handler()} &
+Chuẩn hóa lỗi nghiệp vụ bằng Domain Exception (\texttt{status\_code}, \texttt{code}) và Global Exception Handler trả JSON thống nhất. &
+\textbf{File 2}: Trang 19--20 (Mục VII.2: Domain exception), Trang 25 (Mục VIII.4: \texttt{ServiceError} \& handler chung). \\
+\hline
+
+\texttt{src/ui/server.py}\newline \texttt{lifespan()}, \texttt{app.state}\newline \texttt{src/ui/dependencies.py}\newline \texttt{get\_pipeline()} &
+Nạp model 1 lần khi startup qua \texttt{lifespan}, lưu vào \texttt{app.state.rag\_pipeline} và tiêm vào router qua \texttt{Depends(get\_pipeline)}. &
+\textbf{File 2}: Trang 5--12 (Mục II--IV: FastAPI, \texttt{lifespan}), Trang 15--17 (Mục VI: \texttt{app.state} \& \texttt{Depends}). \\
+\hline
+
+\texttt{src/ui/routers/query.py}\newline \texttt{src/ui/routers/documents.py}\newline \texttt{src/ui/routers/partitions.py}\newline \texttt{src/ui/routers/system.py} &
+Tách 4 \texttt{APIRouter} theo từng nhóm chức năng, nhận file qua \texttt{UploadFile} + \texttt{Form}, đẩy blocking inference/ingest ra \texttt{run\_in\_threadpool} và bật CORS. &
+\textbf{File 2}: Trang 15--16 (Tổ chức \texttt{routers/}), Trang 22--25 (Mục VIII.1--VIII.4: \texttt{APIRouter}, \texttt{UploadFile}, \texttt{run\_in\_threadpool}, \texttt{CORSMiddleware}). \\
+\hline
+
+\end{longtable}
+
+\section{Các thành phần đặc thù của project (ngoài 3 file tài liệu)}
+Những phần dưới đây là công cụ thay thế tương đương hoặc tính năng mở rộng thêm cho đồ án, không có code mẫu trực tiếp trong 3 file PDF:
+\begin{enumerate}[leftmargin=1.5em, itemsep=3pt]
+    \item \textbf{Qdrant Embedded Mode (\texttt{src/retrieval/qdrant\_store.py})}: Dùng \texttt{QdrantClient(path=...)} lưu cục bộ trên ổ đĩa giúp chạy trực tiếp không cần Docker/Server (cùng API và cấu hình HNSW + Payload Filter như Qdrant Server trong File 3).
+    \item \textbf{Google GenAI SDK (\texttt{src/generation/llm\_client.py})}: Gọi trực tiếp Gemini API (\texttt{google-genai}, model \texttt{gemini-3.8-flash}) thay vì OpenAI SDK trong File 1 và File 3, kèm \texttt{Extractive-Fallback} khi thiếu API Key.
+    \item \textbf{Web UI SPA (\texttt{src/ui/static/index.html}, \texttt{app.js}, \texttt{styles.css})}: Giao diện web tích hợp quản lý phân vùng (\textit{partitions}), upload/xóa tài liệu, cấu hình siêu tham số realtime và xem các chunk dẫn chứng.
+\end{enumerate}
+
+\end{document}

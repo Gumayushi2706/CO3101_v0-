@@ -1,0 +1,290 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+
+\usetheme{Madrid}
+\definecolor{hcmutblue}{RGB}{0,0,178}
+\definecolor{subblue}{RGB}{15,65,145}
+\definecolor{softbg}{RGB}{242,246,252}
+
+\usecolortheme[named=hcmutblue]{structure}
+\setbeamercolor{titlelike}{parent=structure,bg=hcmutblue,fg=white}
+\setbeamercolor{block title}{bg=hcmutblue,fg=white}
+\setbeamercolor{block body}{bg=softbg,fg=black}
+\setbeamertemplate{navigation symbols}{}
+
+\title[CO3101 --- Hybrid RAG + Qdrant]{Hệ Thống Hỏi Đáp Tài Liệu Kỹ Thuật}
+\subtitle{Kiến Trúc Hybrid RAG 5 Bước với Qdrant Embedded \& Gemini 3.8 Flash}
+\author[Nhóm CO3101]{Đồ án Tổng hợp --- CO3101 (03 Thành viên)}
+\institute[HCMUT]{Trường Đại học Bách Khoa --- ĐHQG TP.HCM}
+\date{HK261 --- 2026}
+
+\begin{document}
+
+% Slide 1: Trang bìa
+\begin{frame}
+  \titlepage
+  \begin{center}
+    \includegraphics[height=1.1cm]{assets/logo_1.png}
+    \hspace{0.8cm}
+    \includegraphics[height=1.1cm]{assets/logo_2.png}
+  \end{center}
+\end{frame}
+
+% Slide 2: Nội dung trình bày
+\begin{frame}{Nội dung trình bày}
+  \begin{enumerate}
+    \item Bài toán thực tế và động lực chọn Hybrid RAG
+    \item Kiến trúc tổng thể 5 bước đơn lượt (Single-Turn)
+    \item Tiền xử lý, chuẩn hóa NFC \& Overlapping Chunking
+    \item Dense Retrieval: \texttt{BAAI/bge-m3} \& Qdrant Vector Store
+    \item Sparse Retrieval (BM25Okapi) \& Hợp nhất RRF
+    \item Tái xếp hạng Cross-Encoder \& Lost-in-the-Middle
+    \item Closed-World Generation với \texttt{gemini-3.8-flash}
+    \item Kiến trúc Web Serving FastAPI (11 endpoints) \& Kiểm thử
+  \end{enumerate}
+\end{frame}
+
+% Slide 3: Bài toán & Mục tiêu
+\begin{frame}{Bài toán và Mục tiêu Hệ thống}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Thách thức}
+        \begin{itemize}
+          \item Tài liệu kỹ thuật đa định dạng (PDF, DOCX, MD, TXT) phân tán.
+          \item Tìm kiếm từ khóa thuần túy bị lệch từ vựng (Lexical Mismatch).
+          \item LLM tổng quát dễ ảo giác (Hallucination) và thiếu trích dẫn nguồn.
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Giải pháp CO3101}
+        \begin{itemize}
+          \item Kiến trúc \textbf{Hybrid RAG 5 bước} đơn lượt (\texttt{RagPipeline}).
+          \item Lưu trữ vector cục bộ bằng \textbf{Qdrant Embedded} + Payload Filter.
+          \item Ràng buộc \textbf{Closed-World} kèm trích dẫn tên tệp và số trang.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 4: Kiến trúc tổng thể 5 bước
+\begin{frame}{Kiến trúc Tổng thể 5 Bước (Single-Turn)}
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.28cm,
+    box/.style={rectangle, rounded corners=3pt, draw=hcmutblue, fill=softbg, text width=11.5cm, minimum height=0.62cm, align=center, font=\footnotesize},
+    arr/.style={-{Stealth[length=2mm]}, thick, hcmutblue}
+  ]
+    \node[box] (b1) {\textbf{1. Chuẩn hóa truy vấn:} Dọn khoảng trắng + Unicode NFC tiếng Việt};
+    \node[box, below=of b1] (b2) {\textbf{2. Hybrid Retrieval:} Dense (Qdrant HNSW, Top-15, $\tau \ge 0.50$) + Sparse (BM25Okapi, Top-15)};
+    \node[box, below=of b2] (b3) {\textbf{3. Rank Fusion (RRF):} Hợp nhất thứ hạng hai luồng ($k_{\text{rrf}} = 60 \rightarrow$ Top-10)};
+    \node[box, below=of b3] (b4) {\textbf{4. Cross-Encoder Reranking:} \texttt{bge-reranker-v2-m3} $\rightarrow$ Top-3 + Lost-in-the-Middle};
+    \node[box, below=of b4] (b5) {\textbf{5. Closed-World Generation:} \texttt{gemini-3.8-flash} sinh câu trả lời + trích dẫn nguồn};
+    \draw[arr] (b1) -- (b2);
+    \draw[arr] (b2) -- (b3);
+    \draw[arr] (b3) -- (b4);
+    \draw[arr] (b4) -- (b5);
+  \end{tikzpicture}
+\end{frame}
+
+% Slide 5: Cấu trúc thư mục & Cấu hình
+\begin{frame}{Cấu trúc Mã nguồn \& Tham số Hệ thống}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \begin{block}{Cấu trúc chính (\texttt{src/})}
+        \begin{itemize}
+          \item \texttt{config.py}: Cấu hình từ \texttt{.env}
+          \item \texttt{ingestion/}: \texttt{loader.py}, \texttt{chunker.py}
+          \item \texttt{retrieval/}: \texttt{embedder.py}, \texttt{qdrant\_store.py}, \texttt{bm25\_retriever.py}, \texttt{fusion.py}, \texttt{reranker.py}
+          \item \texttt{generation/}: \texttt{llm\_client.py}
+          \item \texttt{pipeline.py}: \texttt{RagPipeline}
+          \item \texttt{ui/}: FastAPI + SPA (11 endpoints)
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \begin{block}{Tham số mặc định}
+        \begin{tabular}{ll}
+          \toprule
+          \textbf{Tham số} & \textbf{Giá trị} \\
+          \midrule
+          \texttt{CHUNK\_SIZE} / \texttt{OVERLAP} & \texttt{900} / \texttt{100} \\
+          \texttt{EMBEDDING\_MODEL} & \texttt{BAAI/bge-m3} (1024d) \\
+          \texttt{QDRANT\_STORAGE\_DIR} & \texttt{storage/qdrant} \\
+          \texttt{HNSW} ($M, \text{efC}, \text{efS}$) & \texttt{16, 200, 50} \\
+          \texttt{VECTOR\_TOP\_K} / \texttt{BM25\_TOP\_K} & \texttt{15} / \texttt{15} \\
+          \texttt{RRF\_TOP\_N} / \texttt{TOP\_K} & \texttt{10} / \texttt{3} \\
+          \texttt{SIMILARITY\_THRESHOLD} & \texttt{0.50} \\
+          \texttt{LLM\_MODEL\_NAME} & \texttt{gemini-3.8-flash} \\
+          \bottomrule
+        \end{tabular}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 6: Nạp liệu & Chunking
+\begin{frame}{Tiền xử lý \& Overlapping Chunking (\texttt{src/ingestion/})}
+  \begin{itemize}
+    \item \textbf{Đa định dạng (\texttt{loader.py}):} Trích xuất văn bản từ \texttt{.pdf} (giữ số trang \texttt{page\_number}), \texttt{.docx} (đoạn văn \& bảng), \texttt{.md} và \texttt{.txt}.
+    \item \textbf{Chuẩn hóa Unicode NFC:} Hàm \texttt{normalize\_vietnamese\_text()} đồng nhất tiếng Việt tổ hợp/dựng sẵn về NFC, loại bỏ khoảng trắng thừa.
+    \item \textbf{Chia đoạn chồng lấn (\texttt{chunker.py}):}
+      \begin{itemize}
+        \item Kích thước chuẩn 900 ký tự, chồng lấn 100 ký tự (bước trượt $\Delta = 800$).
+        \item Ưu tiên cắt tại ranh giới câu/khoảng trắng tự nhiên.
+        \item Gắn đầy đủ metadata: \texttt{chunk\_id}, \texttt{source\_name}, \texttt{page\_number}, \texttt{partition}.
+      \end{itemize}
+  \end{itemize}
+\end{frame}
+
+% Slide 7: Embedding Engine
+\begin{frame}{Biểu diễn Vector Dày Đặc (\texttt{src/retrieval/embedder.py})}
+  \begin{itemize}
+    \item Sử dụng mô hình đa ngữ \textbf{\texttt{BAAI/bge-m3}} tạo vector 1024 chiều cho cả tiếng Việt và tiếng Anh kỹ thuật.
+    \item Áp dụng \textbf{chuẩn hóa $L_2$} (\texttt{normalize\_embeddings=True}):
+    \[
+      \hat{\mathbf{u}} = \frac{\mathbf{u}}{\|\mathbf{u}\|_2}, \qquad \text{sim}_{\cos}(\hat{\mathbf{u}}, \hat{\mathbf{v}}) = \hat{\mathbf{u}} \cdot \hat{\mathbf{v}}
+    \]
+    \item Hỗ trợ mã hóa theo lô (\texttt{batch\_size}) khi nạp tài liệu lớn và mã hóa đơn truy vấn khi hỏi đáp.
+  \end{itemize}
+\end{frame}
+
+% Slide 8: Qdrant Vector Store
+\begin{frame}{Lưu trữ Vector với Qdrant Embedded (\texttt{qdrant\_store.py})}
+  \begin{block}{Thay thế chỉ mục FAISS rời bằng \texttt{QdrantClient(path=...)}}
+    \begin{itemize}
+      \item \textbf{Collection thống nhất:} \texttt{rag\_chunks} với \texttt{VectorParams(size=1024, distance=Distance.COSINE)} và \texttt{HnswConfigDiff(m=16, ef\_construct=200)}.
+      \item \textbf{Điểm dữ liệu (\texttt{PointStruct}):} ID dạng UUIDv5 xác định từ \texttt{chunk\_id}, kèm toàn bộ nội dung văn bản và metadata trong \texttt{payload}.
+      \item \textbf{Native Payload Filter:} Truy vấn theo \texttt{partition} lọc trực tiếp trong HNSW (\texttt{partition\_lower}), đảm bảo đủ Top-15 ngay cả với phân vùng nhỏ.
+      \item \textbf{Xóa trực tiếp không rebuild:} \texttt{remove\_by\_source()} và \texttt{remove\_by\_partition()} dùng \texttt{FilterSelector} xóa ngay trên Qdrant.
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+% Slide 9: BM25 & Hybrid Retrieval
+\begin{frame}{Truy xuất Thưa BM25Okapi \& Lọc Ngưỡng}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Luồng Dense (Qdrant HNSW)}
+        \begin{itemize}
+          \item Tìm kiếm xấp xỉ $O(\log N)$ với \texttt{hnsw\_ef = 50}.
+          \item Lọc ứng viên có điểm Cosine $\ge \tau = 0.50$.
+          \item Lấy tối đa Top-15 đoạn.
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Luồng Sparse (BM25Okapi)}
+        \begin{itemize}
+          \item Khôi phục danh sách chunk từ Qdrant (\texttt{client.scroll()}) khi khởi động.
+          \item Khớp chính xác thuật ngữ, tên hàm, mã lỗi theo tần suất TF-IDF.
+          \item Lọc theo \texttt{partition}, lấy Top-15 đoạn.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 10: Reciprocal Rank Fusion
+\begin{frame}{Hợp nhất Thứ hạng Reciprocal Rank Fusion (RRF)}
+  \begin{itemize}
+    \item Thang điểm Cosine (Qdrant) và điểm BM25 không cùng đơn vị đo $\rightarrow$ không cộng trực tiếp.
+    \item \textbf{Công thức RRF (\texttt{src/retrieval/fusion.py}):}
+    \[
+      \text{RRF}(d) = \sum_{r \in \{\text{Dense}, \text{Sparse}\}} \frac{1}{k_{\text{rrf}} + \text{rank}_r(d)}, \qquad k_{\text{rrf}} = 60
+    \]
+    \item Hợp nhất danh sách từ hai luồng, khử trùng lặp theo \texttt{chunk\_id} và giữ lại \textbf{Top-10} ứng viên tốt nhất cho bước Reranking.
+  \end{itemize}
+\end{frame}
+
+% Slide 11: Cross-Encoder Reranking & Lost-in-the-Middle
+\begin{frame}{Cross-Encoder Reranking \& Lost-in-the-Middle}
+  \begin{itemize}
+    \item \textbf{Cross-Encoder (\texttt{BAAI/bge-reranker-v2-m3}):} Đọc đồng thời cặp \texttt{[CLS] q [SEP] c [SEP]} qua Full Cross-Attention để chấm điểm liên quan chính xác hơn Bi-Encoder.
+    \item \textbf{Tinh lọc Top-3 (\texttt{TOP\_K=3}):} Giữ lại tối đa 3 đoạn bằng chứng có điểm cao nhất.
+    \item \textbf{Lost-in-the-Middle Reordering:} Sắp xếp các đoạn điểm cao ở hai biên (đầu và cuối prompt) để LLM tập trung tối đa:
+    \[
+      [c_{(1)}, c_{(2)}, c_{(3)}] \longrightarrow [c_{(1)}, c_{(3)}, c_{(2)}]
+    \]
+  \end{itemize}
+\end{frame}
+
+% Slide 12: Closed-World Generation
+\begin{frame}{Sinh Câu Trả Lời Đóng Thế Giới (\texttt{gemini-3.8-flash})}
+  \begin{block}{Nguyên tắc Closed-World Prompting (\texttt{src/generation/llm\_client.py})}
+    \begin{itemize}
+      \item Gắn nhãn rõ nguồn cho từng đoạn bằng chứng: \texttt{[Tên\_tài\_liệu | Trang X]}.
+      \item Chỉ trả lời dựa trên bằng chứng cung cấp, \textbf{cấm tự suy diễn} ngoài tài liệu.
+      \item Bắt buộc đính kèm trích dẫn nguồn trong câu trả lời; nếu không đủ thông tin, hệ thống từ chối trả lời an toàn.
+      \item Sử dụng mô hình \textbf{\texttt{gemini-3.8-flash}} qua SDK \texttt{google-genai}.
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+% Slide 13: Web Serving FastAPI
+\begin{frame}{Kiến trúc Web Serving FastAPI (\texttt{src/ui/})}
+  \begin{itemize}
+    \item Chạy trực tiếp qua \texttt{uvicorn src.ui.server:app --reload} tại \texttt{http://127.0.0.1:8000}.
+    \item Tách lớp chuẩn mực: \texttt{server.py}, \texttt{dependencies.py}, \texttt{exceptions.py}, \texttt{schemas.py}, \texttt{routers/} và SPA \texttt{static/}.
+    \item \textbf{11 Endpoint RESTful:}
+      \begin{itemize}
+        \item Hỏi đáp RAG: \texttt{POST /api/chat}
+        \item Tài liệu: tải lên, liệt kê, xóa theo nguồn (\texttt{QdrantVectorStore.remove\_by\_source})
+        \item Phân vùng (\texttt{partition}): liệt kê, tạo, xóa (\texttt{remove\_by\_partition})
+        \item Sức khỏe \& Thống kê hệ thống: \texttt{/api/health}, \texttt{/api/stats}
+      \end{itemize}
+  \end{itemize}
+\end{frame}
+
+% Slide 14: Kiểm thử & Kết quả
+\begin{frame}{Kiểm thử và Xác minh Hệ thống}
+  \begin{block}{1. Kiểm thử độc lập \texttt{QdrantVectorStore}}
+    \begin{itemize}
+      \item Kiểm tra CRUD, lọc theo \texttt{partition}, \texttt{remove\_by\_source}, \texttt{remove\_by\_partition} và nạp lại dữ liệu từ đĩa (\texttt{persistence}).
+      \item Kết quả: \textbf{\texttt{QDRANT STORE TESTS PASSED 100\%!}} (exit code 0).
+    \end{itemize}
+  \end{block}
+  \begin{block}{2. Kiểm thử đường ống cốt lõi (\texttt{tests/test\_optimizations.py})}
+    \begin{itemize}
+      \item Kết quả: \textbf{\texttt{ALL 8 CORE PIPELINE TESTS PASSED WITH 100\% SUCCESS}} (exit code 0).
+      \item Lưu ý phạm vi: Test 7 bỏ qua bước đọc PDF mẫu do không đặt sẵn tệp PDF ở thư mục gốc (\textit{No PDF sample found, skipping PDF test}).
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+% Slide 15: Kết luận
+\begin{frame}{Kết luận \& Hướng Phát Triển}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Kết quả đạt được}
+        \begin{itemize}
+          \item Pipeline Hybrid RAG 5 bước đơn lượt hoàn chỉnh, bám sát lý thuyết.
+          \item Chuyển đổi thành công sang Qdrant Embedded với Payload Filter.
+          \item Web UI FastAPI (11 endpoints) trực quan, dễ triển khai cục bộ.
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Hướng phát triển}
+        \begin{itemize}
+          \item Kết nối Qdrant Server/Cluster cho môi trường đa tiến trình.
+          \item Tích hợp bộ đo định lượng RAGAS theo từng học phần.
+          \item Nâng cao khả năng phân tích bảng biểu \& công thức PDF phức tạp.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{0.5cm}
+  \centering
+  \textbf{\color{hcmutblue}Cảm ơn Thầy/Cô và các bạn đã lắng nghe!}
+\end{frame}
+
+\end{document}

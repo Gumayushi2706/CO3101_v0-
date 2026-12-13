@@ -78,7 +78,7 @@ class EmbeddingEngine:
             convert_to_numpy=True,
         )
 
-        # Ensure float32 contiguous array for FAISS
+        # Ensure float32 contiguous array for Qdrant vector upsert
         return np.ascontiguousarray(embeddings, dtype=np.float32)
 
     def embed_query(self, query: str) -> np.ndarray:

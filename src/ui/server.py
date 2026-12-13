@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
     app.state.rag_pipeline = rag_pipeline
     print(
         f"[Server] Sẵn sàng tại http://127.0.0.1:8000 | "
-        f"Kho vector HNSW: {rag_pipeline.vector_store.count} chunks"
+        f"Kho vector Qdrant: {rag_pipeline.vector_store.count} chunks"
     )
     yield
     app.state.rag_pipeline = None
