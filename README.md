@@ -48,12 +48,23 @@ uvicorn src.ui.server:app --host 127.0.0.1 --port 8000
 # hoặc trên Windows nếu không dùng venv: py -3.13 -m uvicorn src.ui.server:app --host 127.0.0.1 --port 8000
 ```
 Sau khi terminal báo `[Server] Sẵn sàng tại http://127.0.0.1:8000`, mở trình duyệt:
-- **Giao diện Web Hỏi - Đáp:** `http://127.0.0.1:8000` (kéo thả file PDF/DOCX/TXT vào tab Quản lý tài liệu rồi đặt câu hỏi ngay).
-- **Swagger API Docs:** `http://127.0.0.1:8000/docs` (kiểm thử trực tiếp 11 REST API endpoints).
+- **Giao diện Web Hỏi - Đáp:** `http://127.0.0.1:8000` (kéo thả file PDF/DOCX/TXT vào tab **Tài liệu**, rồi sang tab **Hỏi đáp** đặt câu hỏi).
+- **Swagger API Docs:** `http://127.0.0.1:8000/docs` (kiểm thử trực tiếp 13 REST API endpoints).
 
-Nếu muốn chạy bộ kiểm thử tự động (8 thành phần cốt lõi):
+Giao diện gồm 3 tab:
+
+| Tab | Chức năng |
+|---|---|
+| **Hỏi đáp** | Đặt câu hỏi, chọn phân vùng cần tìm; bấm số trích dẫn trong câu trả lời để mở đúng đoạn gốc (tệp, trang, độ phù hợp), rồi **Xem vị trí trong tài liệu** để mở trang PDF có tô vàng đoạn đó |
+| **Tài liệu** | Tạo/xóa phân vùng, tải lên nhiều tệp kèm tiến độ từng tệp, tìm và xóa tài liệu |
+| **Cấu hình** | Chỉnh kích thước đoạn và độ chồng lấp, nạp bổ sung hoặc lập lại chỉ mục, xem thông số hệ thống |
+
+### Bước 4: Chạy kiểm thử (không bắt buộc)
 ```bash
-python tests/test_optimizations.py
+python tests/test_optimizations.py   # 8 thành phần RAG cốt lõi, dùng mô hình thật
+
+pip install pytest
+pytest tests/test_api.py             # 13 API route, dùng mô hình giả nên chạy nhanh
 ```
 
 ---
@@ -103,9 +114,11 @@ CO3101/
 │       ├── server.py          # FastAPI app, lifespan, app.state, CORSMiddleware, ServiceError handler
 │       ├── dependencies.py    # Depends(get_pipeline)
 │       ├── exceptions.py      # Domain exceptions (ServiceError)
+│       ├── locator.py         # Tìm vị trí đoạn bằng chứng trong tài liệu gốc
+│       ├── storage.py         # Kiểm tra tên phân vùng, liệt kê tệp trong data/raw
 │       ├── routers/           # 4 APIRouter: query.py, partitions.py, documents.py, system.py
-│       └── static/            # Giao diện Web SPA (index.html, app.js, styles.css)
-├── tests/test_optimizations.py
+│       └── static/            # Giao diện Web SPA (index.html, app.js, styles.css, vendor/)
+├── tests/                     # test_optimizations.py (RAG cốt lõi), test_api.py (API)
 ├── requirements.txt
 └── .env.example
 ```

@@ -3,256 +3,234 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CO3101 DEMO RAG | Hệ thống Hỏi - Đáp Tài liệu Tốc độ cao</title>
-  <meta name="description"
-    content="Giao diện Web hiệu năng cao cho hệ thống RAG Hỏi - Đáp tài liệu thông minh kết hợp Fact-checking và đối soát minh bạch.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hỏi đáp tài liệu | CO3101</title>
+  <meta name="description" content="Hỏi đáp trên tài liệu PDF, DOCX, TXT, mỗi câu trả lời kèm đoạn trích gốc để đối soát.">
+  <link rel="icon" type="image/png" href="/static/logo.png">
+  <script>
+    // Đặt giao diện sáng/tối trước khi vẽ trang để không bị nháy màu.
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('theme'); } catch (e) { }
+      var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-    rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=5.5">
-  <!-- Markdown parser for instant client-side rendering -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=6.1">
 </head>
 
-<body class="dark-theme">
-  <div class="app-container">
-    <!-- Top Header -->
-    <header class="app-header">
-      <div class="header-left">
-        <div class="logo-box">
-          <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-          </svg>
-          <div class="logo-text">
-            <div class="title-row">
-              <span class="logo-title">DEMO RAG</span>
-              <span class="badge-accent">CO3101</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </header>
+<body>
+  <!-- Bộ biểu tượng dùng chung -->
+  <svg hidden aria-hidden="true">
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H6v18h12V8zM13 3v5h5M9 13h6M9 17h6" /></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z" /></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z" /></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1" /></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" /></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" /></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5" /></symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24"><path d="M13 3H6v18h6M13 3v5h5v3M13 3l5 5" /><circle cx="16" cy="16" r="3" /><path d="M18.5 18.5L21 21" /></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" /></symbol>
+  </svg>
 
-    <!-- Navigation Bar -->
-    <nav class="nav-tabs" role="tablist">
-      <button class="nav-tab active" data-tab="chatTab" id="tabChatBtn">
-        <img src="/static/chat_bubble.png" class="tab-icon" alt="Trò chuyện">
-        <span>Trò chuyện</span>
-      </button>
-      <button class="nav-tab" data-tab="docsTab" id="tabDocsBtn">
-        <img src="/static/gear.png" class="tab-icon" alt="Cài đặt">
-        <span>Cài đặt</span>
-        <span class="tab-count-badge" id="navDocCount" style="display: none;">0</span>
-      </button>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/logo.png" alt="Trường Đại học Bách khoa TP.HCM" width="34" height="34">
+      <span class="brand-name">Hỏi đáp tài liệu</span>
+      <span class="brand-course">CO3101</span>
+    </div>
+
+    <nav class="tabs" aria-label="Chức năng chính">
+      <a class="tab" href="#hoi-dap" data-view="hoi-dap"><svg class="icon"><use href="#i-chat" /></svg><span>Hỏi đáp</span></a>
+      <a class="tab" href="#tai-lieu" data-view="tai-lieu"><svg class="icon"><use href="#i-file" /></svg><span>Tài liệu</span></a>
+      <a class="tab" href="#cau-hinh" data-view="cau-hinh"><svg class="icon"><use href="#i-sliders" /></svg><span>Cấu hình</span></a>
     </nav>
 
-    <!-- Main Content Area -->
-    <main class="main-body">
+    <button type="button" class="icon-btn" id="themeBtn" aria-label="Đổi giao diện sáng/tối" title="Đổi giao diện sáng/tối">
+      <svg class="icon"><use href="#i-theme" /></svg>
+    </button>
+  </header>
 
-      <!-- ================= TAB 1: CHAT & FACT-CHECK ================= -->
-      <section class="tab-pane active" id="chatTab">
-        <!-- Chat Messages Container -->
-        <div class="chat-viewport" id="chatViewport">
-          <div class="welcome-card" id="welcomeCard">
-            <div class="welcome-icon-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-            </div>
-            <h2>Chào mừng bạn đến với RAG QA System</h2>
-          </div>
-
-          <div class="messages-list" id="messagesList"></div>
-        </div>
-
-        <!-- Chat Input Bar -->
-        <div class="chat-input-wrapper">
-          <form id="chatForm" class="chat-input-form">
-            <div class="input-controls">
-              <div class="partition-filter-control">
-                <div class="partition-pill">
-                  <img src="/static/folder.png" class="folder-pill-icon" alt="Thư mục">
-                  <select id="chatPartitionSelect" class="partition-select" title="Giới hạn tra cứu trong phân vùng được chọn">
-                    <option value="all" selected>Tất cả tài liệu</option>
-                    <option value="default">Default</option>
-                  </select>
-                </div>
-              </div>
-              <button type="button" class="btn-icon" id="clearChatBtn" title="Xóa toàn bộ cuộc hội thoại" style="margin-left: auto;">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M9 6.8V4.8a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v2" />
-                  <line x1="4" y1="6.8" x2="20" y2="6.8" />
-                  <path d="M5.5 6.8l1.2 13a2 2 0 0 0 2 1.8h6.6a2 2 0 0 0 2-1.8l1.2-13" />
-                  <line x1="9.5" y1="10.5" x2="9.5" y2="17.5" />
-                  <line x1="12" y1="10.5" x2="12" y2="17.5" />
-                  <line x1="14.5" y1="10.5" x2="14.5" y2="17.5" />
-                </svg>
-              </button>
-            </div>
-            <div class="textarea-box">
-              <textarea id="queryInput" rows="1"
-                placeholder="Nhập câu hỏi cần tra cứu tài liệu (Nhấn Enter để gửi, Shift+Enter xuống dòng)..."
-                required></textarea>
-              <button type="button" id="clearInputBtn" class="clear-input-btn" title="Xóa câu hỏi đang nhập" style="display: none;">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
-              <button type="submit" id="sendBtn" class="send-button" title="Gửi câu hỏi">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="22" y1="2" x2="11" y2="13" />
-                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                </svg>
-              </button>
-            </div>
-          </form>
-        </div>
-      </section>
-
-      <!-- ================= TAB 2: QUẢN LÝ TÀI LIỆU & CẤU HÌNH RAG ================= -->
-      <section class="tab-pane" id="docsTab">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Quản lý Tài liệu &amp; Cấu hình RAG</h2>
-          </div>
-          <div class="panel-actions" style="display: flex; gap: 10px; align-items: center;">
-            <button class="btn btn-secondary" id="rebuildIndexBtn" title="Xóa và lập chỉ mục lại toàn bộ tài liệu từ đầu">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-              </svg>
-              <span>Tái tạo Toàn bộ</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Top Grid: Left (Partition & Dropzone), Right (RAG Configuration) -->
-        <div class="mgmt-top-grid">
-          <!-- Left Column: Partition Selection & Dropzone -->
-          <div class="mgmt-left-col">
-            <!-- Partition Management Bar -->
-            <div class="partition-manager-card" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-              <div style="display: flex; align-items: center; gap: 10px;">
-                <div class="partition-pill doc-partition-pill">
-                  <img src="/static/folder.png" class="folder-pill-icon" alt="Thư mục">
-                  <select id="docPartitionSelect" class="partition-select" style="font-size: 0.85rem; min-width: 160px;">
-                    <option value="all">Tất cả tài liệu</option>
-                    <option value="default">Default</option>
-                  </select>
-                </div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <button type="button" class="btn btn-outline btn-partition-action" id="createPartitionBtn" title="Tạo phân vùng mới">
-                  <span>+</span>
-                </button>
-                <button type="button" class="btn btn-danger btn-partition-action" id="deletePartitionBtn" title="Xóa phân vùng này" style="display: none;">
-                  <svg class="trash-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 6.8V4.8a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v2" />
-                    <line x1="4" y1="6.8" x2="20" y2="6.8" />
-                    <path d="M5.5 6.8l1.2 13a2 2 0 0 0 2 1.8h6.6a2 2 0 0 0 2-1.8l1.2-13" />
-                    <line x1="9.5" y1="10.5" x2="9.5" y2="17.5" />
-                    <line x1="12" y1="10.5" x2="12" y2="17.5" />
-                    <line x1="14.5" y1="10.5" x2="14.5" y2="17.5" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <!-- Upload Dropzone -->
-            <div class="dropzone" id="dropzone">
-              <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt" class="dropzone-file-input">
-              <div class="dropzone-content">
-                <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
-                </svg>
-                <h3>Nhấp để chọn tài liệu</h3>
-                <p id="dropzonePartitionHint">Tệp tải lên sẽ được nạp tự động vào phân vùng: <strong id="activeUploadPartitionName" style="color: var(--accent-cyan);">Default</strong></p>
-                <button type="button" class="btn btn-sm btn-outline">Chọn tệp từ thiết bị</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Right Column: RAG Configuration Card -->
-          <div class="config-card mgmt-config-card">
-            <h3 class="config-title-with-gear">
-              <img src="/static/gear.png" class="gear-title-icon" alt="Cài đặt">
-              <span>Tham số điều chỉnh</span>
-            </h3>
-
-            <div class="slider-group">
-              <div class="slider-header">
-                <label for="cfgChunkSize">Kích thước Chunk (Size)</label>
-                <span class="slider-value" id="valChunkSize">900 ký tự</span>
-              </div>
-              <input type="range" id="cfgChunkSize" min="500" max="1500" step="50" value="900">
-              <div class="slider-hint">Độ dài đoạn trích (Đề xuất: 800 - 1000 ký tự).</div>
-            </div>
-
-            <div class="slider-group">
-              <div class="slider-header">
-                <label for="cfgChunkOverlap">Độ chồng lấp (Overlap)</label>
-                <span class="slider-value" id="valChunkOverlap">100 ký tự</span>
-              </div>
-              <input type="range" id="cfgChunkOverlap" min="50" max="250" step="10" value="100">
-              <div class="slider-hint">Phần giao thoa giữa 2 chunk (Đề xuất: 100 - 120 ký tự).</div>
-            </div>
-
-            <div style="margin-top: auto; padding-top: 10px; display: flex; justify-content: flex-end;">
-              <button type="button" class="btn btn-primary" id="saveConfigBtn" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;">
-                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                  <polyline points="17 21 17 13 7 13 7 21" />
-                  <polyline points="7 3 7 8 15 8" />
-                </svg>
-                <span>Lưu cấu hình</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Document List Table (Full Width) -->
-        <div class="docs-table-wrapper">
-          <div class="table-header-row">
-            <h3 id="docTableTitle">Danh sách Tài liệu</h3>
-            <button class="btn btn-sm btn-secondary" id="refreshDocsBtn" title="Làm mới danh sách" style="padding: 6px 10px;">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-              </svg>
-            </button>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Tên tệp tài liệu</th>
-                <th>Phân vùng</th>
-                <th>Định dạng</th>
-                <th>Dung lượng</th>
-                <th>Thời gian sửa đổi</th>
-                <th>Trạng thái</th>
-                <th style="text-align: center;">Hành động</th>
-              </tr>
-            </thead>
-            <tbody id="documentsTableBody">
-              <tr>
-                <td colspan="7" class="text-center py-4">Đang tải dữ liệu tài liệu...</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-    </main>
-
-    <!-- Global Toast Container -->
-    <div id="toastContainer" class="toast-container"></div>
+  <div class="offline" id="offlineBar" role="alert" hidden>
+    <span>Không kết nối được máy chủ.</span>
+    <button type="button" class="link-btn" id="reconnectBtn">Thử lại</button>
   </div>
 
-  <script src="/static/app.js?v=5.5"></script>
+  <main>
+    <!-- ============ HỎI ĐÁP ============ -->
+    <section class="view chat-view" id="view-hoi-dap" aria-label="Hỏi đáp" hidden>
+      <div class="chat-col">
+        <div class="thread" id="thread">
+          <div class="thread-inner">
+            <div class="empty" id="chatEmpty"></div>
+            <div id="turns" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <form class="composer" id="composer">
+          <label class="sr-only" for="question">Câu hỏi</label>
+          <textarea id="question" rows="1" placeholder="Nhập câu hỏi về tài liệu"></textarea>
+          <div class="composer-bar">
+            <label class="scope">
+              <svg class="icon"><use href="#i-folder" /></svg>
+              <span class="scope-label">Tìm trong</span>
+              <select id="scopeSelect"><option value="all">Tất cả tài liệu</option></select>
+            </label>
+            <button type="button" class="btn btn-quiet" id="clearChatBtn" hidden>Xóa hội thoại</button>
+            <button type="submit" class="send" id="sendBtn" aria-label="Gửi câu hỏi" title="Gửi (Enter)" disabled>
+              <svg class="icon"><use href="#i-send" /></svg>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <aside class="evidence" id="evidence" aria-label="Đoạn trích làm bằng chứng" hidden>
+        <div class="evidence-head">
+          <div>
+            <h2>Bằng chứng</h2>
+            <p id="evidenceFor"></p>
+          </div>
+          <button type="button" class="icon-btn" id="evidenceClose" aria-label="Đóng bảng bằng chứng"><svg class="icon"><use href="#i-close" /></svg></button>
+        </div>
+        <div class="evidence-list" id="evidenceList"></div>
+      </aside>
+    </section>
+
+    <!-- ============ TÀI LIỆU ============ -->
+    <section class="view docs-view" id="view-tai-lieu" aria-label="Tài liệu" hidden>
+      <aside class="partitions">
+        <div class="partitions-head">
+          <h2>Phân vùng</h2>
+          <button type="button" class="icon-btn" id="newPartitionBtn" aria-label="Tạo phân vùng" title="Tạo phân vùng"><svg class="icon"><use href="#i-plus" /></svg></button>
+        </div>
+        <ul id="partitionList"></ul>
+      </aside>
+
+      <div class="docs-main">
+        <div class="page-head">
+          <div>
+            <h1 id="docsTitle">Tất cả tài liệu</h1>
+            <p id="docsSummary"></p>
+          </div>
+          <button type="button" class="btn btn-danger-quiet" id="deletePartitionBtn" hidden>
+            <svg class="icon"><use href="#i-trash" /></svg>Xóa phân vùng
+          </button>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="fileInput" class="sr-only" multiple accept=".pdf,.docx,.txt">
+          <svg class="icon"><use href="#i-upload" /></svg>
+          <p>Kéo thả tệp PDF, DOCX, TXT vào đây<br><span id="uploadTarget"></span></p>
+          <label for="fileInput" class="btn btn-primary">Chọn tệp</label>
+        </div>
+        <ul class="uploads" id="uploads" aria-live="polite"></ul>
+
+        <label class="search">
+          <svg class="icon"><use href="#i-search" /></svg>
+          <span class="sr-only">Tìm theo tên tệp</span>
+          <input type="search" id="docSearch" placeholder="Tìm theo tên tệp">
+        </label>
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th scope="col">Tên tệp</th>
+              <th scope="col">Phân vùng</th>
+              <th scope="col" class="num">Dung lượng</th>
+              <th scope="col">Sửa đổi</th>
+              <th scope="col">Trạng thái</th>
+              <th scope="col"><span class="sr-only">Xóa</span></th>
+            </tr>
+          </thead>
+          <tbody id="docRows"></tbody>
+        </table>
+        <div class="docs-empty" id="docsEmpty" hidden></div>
+      </div>
+    </section>
+
+    <!-- ============ CẤU HÌNH ============ -->
+    <section class="view config-view" id="view-cau-hinh" aria-label="Cấu hình" hidden>
+      <div class="page-head">
+        <h1>Cấu hình</h1>
+      </div>
+
+      <div class="config-grid">
+        <form class="panel" id="configForm">
+          <h2>Chia đoạn văn bản</h2>
+          <div class="field">
+            <div class="field-top"><label for="chunkSize">Kích thước đoạn</label><output id="chunkSizeOut" for="chunkSize"></output></div>
+            <input type="range" id="chunkSize" min="500" max="1500" step="50">
+            <p>Nên đặt 800 đến 1.000 ký tự.</p>
+          </div>
+          <div class="field">
+            <div class="field-top"><label for="chunkOverlap">Độ chồng lấp</label><output id="chunkOverlapOut" for="chunkOverlap"></output></div>
+            <input type="range" id="chunkOverlap" min="50" max="250" step="10">
+            <p>Số ký tự lặp lại giữa hai đoạn liền kề. Nên đặt 100 đến 120.</p>
+          </div>
+          <p class="note">Giá trị mới áp dụng cho tệp nạp sau khi lưu, và trở về mặc định trong <code>.env</code> khi khởi động lại máy chủ. Muốn áp dụng cho tệp đã có, hãy lập lại chỉ mục.</p>
+          <button type="submit" class="btn btn-primary" id="saveConfigBtn" disabled>Lưu cấu hình</button>
+        </form>
+
+        <div class="panel">
+          <h2>Chỉ mục</h2>
+          <dl class="facts" id="indexFacts"></dl>
+          <div class="panel-actions">
+            <button type="button" class="btn" id="incrementalBtn">Nạp tệp chưa lập chỉ mục</button>
+            <button type="button" class="btn" id="rebuildBtn">Lập lại toàn bộ</button>
+          </div>
+        </div>
+
+        <div class="panel panel-wide">
+          <h2>Thông số hệ thống</h2>
+          <dl class="facts facts-cols" id="systemFacts"></dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="dialog" id="dialog" aria-labelledby="dialogTitle">
+    <form method="dialog" id="dialogForm">
+      <h2 id="dialogTitle"></h2>
+      <p id="dialogText"></p>
+      <div id="dialogField" hidden>
+        <label for="dialogInput">Tên phân vùng</label>
+        <input type="text" id="dialogInput" maxlength="60" autocomplete="off">
+        <p class="field-error" id="dialogError" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="dialogCancel">Hủy</button>
+        <button type="submit" class="btn btn-primary" id="dialogOk"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="viewer" id="viewer" aria-labelledby="viewerTitle">
+    <header class="viewer-head">
+      <div>
+        <h2 id="viewerTitle"></h2>
+        <p id="viewerPlace"></p>
+      </div>
+      <button type="button" class="icon-btn" id="viewerClose" aria-label="Đóng tài liệu"><svg class="icon"><use href="#i-close" /></svg></button>
+    </header>
+    <div class="viewer-body" id="viewerBody"></div>
+  </dialog>
+
+  <div class="toasts" id="toasts" role="status"></div>
+
+  <script src="/static/vendor/marked.min.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script src="/static/app.js?v=6.1"></script>
 </body>
 
 </html>
