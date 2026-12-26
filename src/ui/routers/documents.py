@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from src.config import RAW_DATA_DIR
 from src.pipeline import RagPipeline
+from src.retrieval.qdrant_store import document_key, file_digest
 from src.schemas import (
     DeleteDocumentResponse,
     DocumentsListResponse,
@@ -31,8 +32,16 @@ async def list_documents(
     partition: Optional[str] = Query(None),
     rag_pipeline: RagPipeline = Depends(get_pipeline),
 ):
+    return await run_in_threadpool(_list_documents, partition, rag_pipeline)
+
+
+def _list_documents(partition, rag_pipeline):
     files_data = []
-    indexed_sources = rag_pipeline.vector_store.get_indexed_sources()
+    versions = rag_pipeline.vector_store.indexed_versions()
+    legacy = {
+        document_key(m.get("partition"), m["source"])
+        for m in rag_pipeline.vector_store.chunks_metadata if not m.get("source_sha256")
+    }
     target_part = (
         partition.lower()
         if partition and partition.lower() not in ("all", "*", "tất cả")
@@ -42,12 +51,12 @@ async def list_documents(
     def process_file(f: Path, part: str) -> None:
         if f.is_file() and not f.name.startswith("."):
             stat = f.stat()
-            source_key = f"{part.lower()}/{f.name}"
-            is_indexed = (
-                f.name in indexed_sources
-                or str(f) in indexed_sources
-                or source_key in indexed_sources
-            )
+            key = document_key(part, f.name)
+            # Legacy payloads lack a digest until the first incremental refresh.
+            if key in versions and versions[key] is None:
+                is_indexed = key in legacy
+            else:
+                is_indexed = key in versions and versions[key] == file_digest(f)
             files_data.append({
                 "name": f.name,
                 "partition": part,
@@ -73,6 +82,18 @@ async def list_documents(
     return {"documents": sorted(files_data, key=lambda x: (x["partition"], x["name"]))}
 
 
+def _document_folder(part: str) -> Path:
+    if part == "default":
+        return RAW_DATA_DIR
+    if (not part or part.startswith(".") or part.lower() in ("all", "*", "tất cả")
+            or any(c in part for c in '/\\:*?"<>|')):
+        raise InvalidInputError("Phân vùng không hợp lệ")
+    folder = RAW_DATA_DIR / part
+    if folder.resolve() != RAW_DATA_DIR.resolve() / part:
+        raise InvalidInputError("Phân vùng không hợp lệ")
+    return folder
+
+
 @router.post("/upload", response_model=UploadDocumentsResponse)
 async def upload_documents(
     files: List[UploadFile] = File(...),
@@ -84,7 +105,7 @@ async def upload_documents(
         dest_dir = RAW_DATA_DIR
         actual_part = "default"
     else:
-        dest_dir = RAW_DATA_DIR / target_part
+        dest_dir = _document_folder(target_part)
         actual_part = target_part
 
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -93,6 +114,8 @@ async def upload_documents(
         if not file.filename or file.filename.startswith("."):
             continue
         file_path = dest_dir / Path(file.filename).name
+        if file_path.is_symlink() or file_path.name.startswith("."):
+            raise InvalidInputError("Tên tệp không hợp lệ")
         content = await file.read()
         with open(file_path, "wb") as f:
             f.write(content)
@@ -120,27 +143,21 @@ async def _do_delete_document(
     partition: Optional[str] = None,
 ):
     safe_name = Path(filename).name
-
-    candidate_paths = []
-    if partition and partition.lower() not in ("default", "all"):
-        candidate_paths.append(RAW_DATA_DIR / partition / safe_name)
-    candidate_paths.append(RAW_DATA_DIR / safe_name)
-    if RAW_DATA_DIR.exists():
-        for d in RAW_DATA_DIR.iterdir():
-            if d.is_dir() and not d.name.startswith("."):
-                candidate_paths.append(d / safe_name)
-
+    part = (partition or "default").strip()
+    if part.lower() in ("default", "chung"):
+        part = "default"
+    if not part or not safe_name or safe_name.startswith(".") or safe_name != filename:
+        raise InvalidInputError("Tên tệp hoặc phân vùng không hợp lệ")
+    path = _document_folder(part) / safe_name
     file_deleted = False
-    for p in candidate_paths:
-        if p.exists() and p.is_file():
-            try:
-                p.unlink()
-                file_deleted = True
-                break
-            except Exception as exc:
-                raise StorageOperationError(f"Không thể xóa tệp: {exc}") from exc
+    if path.is_file():
+        try:
+            path.unlink()
+            file_deleted = True
+        except OSError as exc:
+            raise StorageOperationError(f"Không thể xóa tệp: {exc}") from exc
 
-    removed_chunks = rag_pipeline.remove_document(safe_name, partition=partition)
+    removed_chunks = rag_pipeline.remove_document(safe_name, partition=part)
 
     if not file_deleted and removed_chunks == 0:
         raise ResourceNotFoundError(

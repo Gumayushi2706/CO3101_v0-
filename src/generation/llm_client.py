@@ -1,10 +1,11 @@
 """
 LLM Client module for Google Gemini Generation.
 CO3101 - Hệ thống Hỏi - Đáp trên tài liệu dựa trên RAG - ĐH Bách Khoa ĐHQG-HCM.
-Sử dụng trực tiếp mô hình Google Gemini 3.5 Flash-Lite qua Google GenAI SDK.
+Sử dụng trực tiếp mô hình Google Gemini qua Google GenAI SDK.
 """
 
 import logging
+from html import escape
 import warnings
 warnings.filterwarnings("ignore")
 logging.getLogger("google_genai").setLevel(logging.ERROR)
@@ -57,7 +58,7 @@ def build_rag_prompt(
     question: str,
     context_chunks: List[Chunk],
 ) -> str:
-    """Xây dựng prompt chuẩn mực cho Gemini 3.5 Flash-Lite."""
+    """Xây dựng prompt chuẩn mực cho Gemini."""
     context_str = format_context_chunks(context_chunks)
 
     return f"""[NGỮ CẢNH TÀI LIỆU]:
@@ -74,8 +75,39 @@ Nhớ tuân thủ nguyên tắc: Không suy diễn ngoài tài liệu, trả l�
 """
 
 
+def extractive_fallback(
+    chunks: Optional[List[Chunk]], notice: str, reason: str
+) -> Tuple[str, str]:
+    """Trích đoạn có điểm cao nhất, giữ số nguồn theo thứ tự trong prompt."""
+    best = max(
+        ((i, c) for i, c in enumerate(chunks or [], 1) if c.content.strip()),
+        key=lambda pair: pair[1].score if pair[1].score is not None else float("-inf"),
+        default=None,
+    )
+    label = f"Extractive-Fallback ({reason})"
+    if best is None:
+        return f"{notice} Không có đoạn tài liệu để trích dẫn.", label
+
+    citation_id, chunk = best
+    text = " ".join(chunk.content.split())
+    if len(text) > 900:
+        # Cắt tại khoảng trắng gần nhất và đánh dấu phần bị lược bỏ.
+        cut = text.rfind(" ", 0, 901)
+        text = text[:cut if cut > 0 else 900].rstrip() + "…"
+
+    # Giao diện hiển thị Markdown. Giữ nội dung tài liệu ở dạng văn bản.
+    quoted = escape(text, quote=False).translate(str.maketrans({
+        "[": "&#91;", "]": "&#93;", "`": "&#96;", "*": "&#42;", "_": "&#95;",
+    }))
+    return (
+        f"{notice} Dưới đây là trích đoạn để đối chiếu. "
+        f"Đoạn này có thể chưa đủ để trả lời câu hỏi.\n\n“{quoted}” [{citation_id}]",
+        label,
+    )
+
+
 class LLMClient:
-    """Client kết nối trực tiếp mô hình Google Gemini 3.5 Flash-Lite."""
+    """Client kết nối trực tiếp mô hình Google Gemini."""
 
     def __init__(
         self,
@@ -89,17 +121,19 @@ class LLMClient:
         self,
         prompt: str,
         system_instruction: str = SYSTEM_PROMPT_ANTI_HALLUCINATION,
+        context_chunks_for_fallback: Optional[List[Chunk]] = None,
         **kwargs,
     ) -> Tuple[str, str]:
-        """Gọi trực tiếp Gemini 3.5 Flash-Lite để sinh câu trả lời tự nhiên."""
+        """Gọi model đã chọn hoặc hiển thị bằng chứng khi thiếu key hay gặp lỗi tạm thời."""
         if not self.gemini_key:
-            return (
-                "Chưa cấu hình API Key (GEMINI_API_KEY) trong tệp .env để kích hoạt mô hình.",
-                "Extractive-Fallback (No API Key)",
+            return extractive_fallback(
+                context_chunks_for_fallback,
+                "Chưa cấu hình API Key (GEMINI_API_KEY).",
+                "No API Key",
             )
 
         try:
-            client = genai.Client(api_key=self.gemini_key, http_options={"timeout": 60000})
+            client = genai.Client(api_key=self.gemini_key, http_options={"timeout": 180000})
             config = types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 temperature=TEMPERATURE,
@@ -110,8 +144,24 @@ class LLMClient:
                 contents=prompt,
                 config=config,
             )
-            if response and response.text:
-                return response.text.strip(), self.model_name
-            return "Không nhận được phản hồi từ mô hình.", self.model_name
+            text = (response.text or "").strip() if response else ""
+            if text:
+                return text, self.model_name
+            return "Mô hình không trả về nội dung.", "Generation-Error (Empty)"
         except Exception as err:
-            return f"Lỗi kết nối mô hình ({self.model_name}): {err}", self.model_name
+            # Không chuyển chi tiết ngoại lệ hoặc thông tin xác thực ra giao diện.
+            code = str(getattr(err, "code", ""))
+            logging.getLogger(__name__).warning(
+                "Gemini %s (%s)", type(err).__name__, code if code.isdigit() else "unknown"
+            )
+            if code in ("503", "504"):
+                return extractive_fallback(
+                    context_chunks_for_fallback,
+                    f"Gemini tạm thời không phản hồi (HTTP {code}).",
+                    f"HTTP {code}",
+                )
+            if code in ("401", "403"):
+                return "Hãy kiểm tra API Key và quyền truy cập Gemini.", f"Generation-Error ({code})"
+            return "Không thể tạo câu trả lời. Vui lòng kiểm tra cấu hình máy chủ.", "Generation-Error"
+
+    generate_answer = generate_response

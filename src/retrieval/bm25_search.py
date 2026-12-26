@@ -39,11 +39,13 @@ class BM25Retriever:
         self.token_sets = [set(tl) for tl in token_lists]
         self.bm25 = BM25Okapi(token_lists)
 
+    build_index = fit
+
     @property
     def count(self) -> int:
         return len(self.chunks)
 
-    def search(self, query: str, top_k: int = 20, partition: Optional[str] = None) -> List[Tuple[Chunk, float]]:
+    def search(self, query: str, top_k: int = 15, partition: Optional[str] = None) -> List[Tuple[Chunk, float]]:
         """Searches top_k matching chunks containing query terms using BM25, with optional partition filtering."""
         if not self.bm25 or not self.chunks:
             return []

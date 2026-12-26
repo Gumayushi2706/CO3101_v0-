@@ -197,7 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const telemetryHtml = `
       <div class="telemetry-row">
         <div class="tel-pill latency">Thời gian phản hồi: <strong>${data.latency_seconds}s</strong></div>
-        <div class="tel-pill">Đạt ngưỡng: <strong>${data.filtered_count} chunks</strong></div>
+        <div class="tel-pill">Ngữ cảnh: <strong>${data.filtered_count} đoạn</strong></div>
       </div>
     `;
 
@@ -208,16 +208,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const cardsList = evidences.map((ev, idx) => {
         const citationId = ev.citation_id || (idx + 1);
         const pageText = ev.page ? `Trang ${ev.page}` : 'N/A';
-        const scorePercent = Math.min(100, Math.max(0, Math.round(ev.score * 100)));
         const partTag = ev.partition ? `[${escapeHtml(ev.partition)}] ` : '';
 
         return `
           <div class="evidence-card" id="ev-card-${citationId}">
             <div class="ev-meta-line">
               <span class="ev-badge-source">#${citationId} ${partTag}Nguồn: ${escapeHtml(ev.source)} (${pageText})</span>
-              <div class="ev-score-container" title="Cosine Relevance Score τ">
-                <div class="score-bar"><div class="score-fill" style="width: ${scorePercent}%"></div></div>
-                <span class="score-val">τ: ${ev.score.toFixed(4)}</span>
+              <div class="ev-score-container" title="Điểm xếp hạng lại của Cross-Encoder">
+                <span class="score-val">Rerank: ${ev.score.toFixed(4)}</span>
               </div>
             </div>
             <div class="ev-content">${escapeHtml(ev.chunk)}</div>
@@ -282,14 +280,12 @@ document.addEventListener('DOMContentLoaded', () => {
     appendTypingIndicator();
 
     try {
-      const selectedModel = 'gemini-3.8-flash';
       const selectedPartition = chatPartitionSelect ? chatPartitionSelect.value : 'all';
       const res = await fetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: text,
-          model_name: selectedModel,
           partition: selectedPartition,
         })
       });
@@ -763,7 +759,6 @@ document.addEventListener('DOMContentLoaded', () => {
           vector_top_k: 15,
           bm25_top_k: 15,
           rrf_top_n: 10,
-          model_name: 'gemini-3.8-flash',
         };
 
         const res = await fetch('/api/config', {

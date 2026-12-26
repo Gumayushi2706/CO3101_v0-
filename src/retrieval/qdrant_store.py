@@ -7,6 +7,8 @@ and native metadata Payload Filtering for partitions and document deletion.
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import uuid
+import hashlib
+from collections import Counter
 import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -29,6 +31,20 @@ from src.config import (
     QDRANT_STORAGE_DIR,
     QDRANT_COLLECTION_NAME,
 )
+
+
+def document_key(partition: Optional[str], source: str) -> tuple[str, str]:
+    """Use the same case convention as Qdrant's two payload filters."""
+    return ((partition or "default").lower(), Path(source).name.lower())
+
+
+def file_digest(path: Path) -> str:
+    """Detect same-size edits without reading a whole PDF into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class QdrantVectorStore:
@@ -64,17 +80,37 @@ class QdrantVectorStore:
         return None
 
     def initialize_new(self, dim: Optional[int] = None):
-        """Re-creates an empty Qdrant collection with configured HNSW parameters."""
-        if dim:
-            self.dim = dim
+        """Prepare an empty collection without unlinking an open local SQLite file."""
+        size = self.dim if dim is None else dim
         if self.client.collection_exists(self.collection_name):
-            self.client.delete_collection(self.collection_name)
-
-        self.client.create_collection(
-            collection_name=self.collection_name,
-            vectors_config=VectorParams(size=self.dim, distance=Distance.COSINE),
-            hnsw_config=HnswConfigDiff(m=self.M, ef_construct=self.ef_c),
-        )
+            # Reuse the open collection. Dropping its directory can silently leave
+            # storage.sqlite in place on Windows and reload obsolete points.
+            info = self.client.get_collection(self.collection_name)
+            vectors = info.config.params.vectors
+            if (not isinstance(vectors, VectorParams) or vectors.size != size
+                    or vectors.distance != Distance.COSINE):
+                raise ValueError(
+                    "Incompatible Qdrant vector schema. Use a separate collection "
+                    "for the new embedding model. Existing points were preserved."
+                )
+            try:
+                self.client.delete(
+                    collection_name=self.collection_name,
+                    points_selector=FilterSelector(filter=Filter()),
+                    wait=True,
+                )
+                if self.count != 0:
+                    raise RuntimeError("Qdrant still contains points after clearing the index")
+            except Exception:
+                self._sync_metadata_from_qdrant()
+                raise
+        else:
+            self.client.create_collection(
+                collection_name=self.collection_name,
+                vectors_config=VectorParams(size=size, distance=Distance.COSINE),
+                hnsw_config=HnswConfigDiff(m=self.M, ef_construct=self.ef_c),
+            )
+        self.dim = size
         self.chunks_metadata = []
 
     @property
@@ -93,6 +129,8 @@ class QdrantVectorStore:
     def _clean_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "id": payload["id"],
+            "source_sha256": payload.get("source_sha256"),
+            "source_chunks": payload.get("source_chunks"),
             "content": payload["content"],
             "source": payload["source"],
             "partition": payload.get("partition", "default"),
@@ -123,6 +161,18 @@ class QdrantVectorStore:
                 break
             offset = next_offset
 
+    def indexed_versions(self) -> dict[tuple[str, str], Optional[str]]:
+        """Legacy points and partially replaced files need a refresh on the next scan."""
+        counts = Counter(document_key(m.get("partition"), m["source"]) for m in self.chunks_metadata)
+        versions = {}
+        for meta in self.chunks_metadata:
+            key = document_key(meta.get("partition"), meta["source"])
+            digest = meta.get("source_sha256")
+            versions.setdefault(key, digest)
+            if versions[key] != digest or counts[key] != meta.get("source_chunks"):
+                versions[key] = None
+        return versions
+
     def get_indexed_sources(self, partition: Optional[str] = None) -> set:
         """Returns the set of unique document filenames currently stored in the index."""
         sources = set()
@@ -150,17 +200,14 @@ class QdrantVectorStore:
         if not self.client.collection_exists(self.collection_name) or not self.chunks_metadata:
             return 0
 
-        target_name = Path(filename).name.lower()
-        target_part = (
-            partition.lower()
-            if partition and partition.lower() not in ("all", "*", "tất cả")
-            else None
-        )
-
+        target_part, target_name = document_key(partition, filename)
+        if target_part in ("all", "*", "tất cả"):
+            raise ValueError("Select one partition before removing a document.")
         before_count = len(self.chunks_metadata)
-        conditions = [FieldCondition(key="source_name_lower", match=MatchValue(value=target_name))]
-        if target_part:
-            conditions.append(FieldCondition(key="partition_lower", match=MatchValue(value=target_part)))
+        conditions = [
+            FieldCondition(key="source_name_lower", match=MatchValue(value=target_name)),
+            FieldCondition(key="partition_lower", match=MatchValue(value=target_part)),
+        ]
 
         self.client.delete(
             collection_name=self.collection_name,
@@ -190,17 +237,15 @@ class QdrantVectorStore:
         self._sync_metadata_from_qdrant()
         return max(0, before_count - len(self.chunks_metadata))
 
-    def add_chunks(self, chunks: List[Chunk], embeddings: np.ndarray):
-        """
-        Upserts vectors and chunk payloads into the Qdrant collection.
-        """
-        if len(chunks) == 0:
+    def add_chunks(
+        self, chunks: List[Chunk], embeddings: np.ndarray,
+        replacements: Optional[dict[tuple[str, str], str]] = None,
+    ):
+        """Upsert chunks. Only explicitly supplied documents replace their entire old version."""
+        if not chunks and not replacements:
             return
-
-        if embeddings.shape[0] != len(chunks):
-            raise ValueError(
-                f"Embedding count ({embeddings.shape[0]}) does not match chunks count ({len(chunks)})"
-            )
+        if len(chunks) != embeddings.shape[0]:
+            raise ValueError("Embedding count does not match chunk count")
 
         actual_dim = int(embeddings.shape[1])
         if not self.client.collection_exists(self.collection_name):
@@ -208,10 +253,15 @@ class QdrantVectorStore:
 
         embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
         points: List[PointStruct] = []
+        counts = Counter(document_key(c.partition, c.source) for c in chunks)
         for idx, chunk in enumerate(chunks):
             payload = chunk.model_dump()
             payload["source_name_lower"] = Path(chunk.source).name.lower() if chunk.source else ""
             payload["partition_lower"] = str(chunk.partition or "default").lower()
+            if replacements:
+                key = document_key(chunk.partition, chunk.source)
+                payload["source_sha256"] = replacements[key]
+                payload["source_chunks"] = counts[key]
             point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, chunk.id))
             points.append(
                 PointStruct(
@@ -220,15 +270,30 @@ class QdrantVectorStore:
                     payload=payload,
                 )
             )
-            self.chunks_metadata.append(self._clean_payload(payload))
 
-        # Upsert in batches of 128
-        batch_size = 128
-        for start in range(0, len(points), batch_size):
-            self.client.upsert(
-                collection_name=self.collection_name,
-                points=points[start : start + batch_size],
-            )
+        # Upsert first, then remove obsolete pages/tails when a file shrinks.
+        stale = []
+        if replacements:
+            new_ids = {c.id for c in chunks}
+            stale = [
+                str(uuid.uuid5(uuid.NAMESPACE_DNS, m["id"]))
+                for m in self.chunks_metadata
+                if document_key(m.get("partition"), m["source"]) in replacements
+                and m["id"] not in new_ids
+            ]
+        try:
+            for start in range(0, len(points), 128):
+                self.client.upsert(
+                    collection_name=self.collection_name,
+                    points=points[start:start + 128], wait=True,
+                )
+            if stale:
+                self.client.delete(
+                    collection_name=self.collection_name, points_selector=stale, wait=True,
+                )
+        finally:
+            # A repeated point ID is an update, not an extra BM25 row.
+            self._sync_metadata_from_qdrant()
 
     @staticmethod
     def _make_chunk_from_meta(meta: Dict[str, Any], score: float) -> Chunk:

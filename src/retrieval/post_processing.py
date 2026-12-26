@@ -3,9 +3,40 @@ Post-processing module: Relevance Filtering & Reciprocal Rank Fusion (RRF).
 Clean and streamlined implementation preserving core RAG mapping F : (D, q) -> (a, E).
 """
 
+import re
+import unicodedata
 from typing import List
 from src.schemas import Chunk
 from src.config import SIMILARITY_THRESHOLD
+
+
+def clean_and_normalize_query(query: str) -> str:
+    """
+    Chuẩn hóa làm sạch câu hỏi đầu vào trước khi nhúng vector:
+    1. Chuẩn hóa Unicode NFC (tương thích toàn diện tiếng Việt).
+    2. Dọn dẹp khoảng trắng thừa, tab, xuống dòng.
+    3. Loại bỏ dấu câu vô nghĩa ở đầu câu.
+    4. Rút gọn dấu câu lặp lại liên tiếp ở cuối câu (ví dụ '???' -> '?').
+    """
+    if not query:
+        return ""
+
+    # 1. Unicode NFC
+    q = unicodedata.normalize("NFC", query)
+
+    # 2. Xóa khoảng trắng thừa và ký tự điều khiển
+    q = re.sub(r"[\r\n\t]+", " ", q)
+    q = re.sub(r"\s+", " ", q).strip()
+
+    # 3. Xóa dấu câu vô nghĩa ở đầu câu
+    q = re.sub(r"^[\.\,\;\:\?\!\-\_\=\+\*\/\\\s]+", "", q).strip()
+
+    # 4. Rút gọn dấu câu lặp lại liên tiếp ở cuối câu
+    q = re.sub(r"\?+", "?", q)
+    q = re.sub(r"\!+", "!", q)
+    q = re.sub(r"\.+", ".", q)
+
+    return q
 
 
 def filter_and_reorder_contexts(
@@ -27,6 +58,16 @@ def filter_and_reorder_contexts(
     # 2. Sắp xếp giảm dần theo điểm tương đồng cosine (cao nhất đứng đầu)
     valid_chunks.sort(key=lambda x: (x.score if x.score is not None else 0.0), reverse=True)
     return valid_chunks
+
+
+def reorder_for_prompt(ranked_chunks: List[Chunk]) -> List[Chunk]:
+    """Đặt hai đoạn tốt nhất ở hai đầu ngữ cảnh sau khi đã xếp hạng lại.
+
+    Với ba đoạn, thứ tự hạng là 1, 3, 2. Với một hoặc hai đoạn, giữ nguyên.
+    """
+    left = ranked_chunks[::2]
+    right = ranked_chunks[1::2]
+    return left + right[::-1]
 
 
 def reciprocal_rank_fusion(

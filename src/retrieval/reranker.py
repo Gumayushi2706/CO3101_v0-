@@ -32,7 +32,7 @@ class RerankerEngine:
                     device=self.device,
                 )
 
-    def rerank(self, query: str, candidates: List[Chunk], top_k: int = 4) -> List[Tuple[Chunk, float]]:
+    def rerank(self, query: str, candidates: List[Chunk], top_k: int = 3) -> List[Tuple[Chunk, float]]:
         """
         Reranks candidate chunks with respect to the query using CrossEncoder.
         Returns top_k (Chunk, raw_score) pairs sorted by relevance.

@@ -71,7 +71,7 @@ async def incremental_index(rag_pipeline: RagPipeline = Depends(get_pipeline)):
 
     return {
         "status": "success",
-        "new_files": res["new_files"],
+        "new_files": len(res["new_files"]),
         "new_chunks": res["new_chunks"],
         "duration_seconds": round(duration, 2),
         "total_vectors": res["total_chunks"],
