@@ -26,7 +26,7 @@ class ResourceNotFoundError(ServiceError):
 
 
 class ResourceConflictError(ServiceError):
-    status_code = 400
+    status_code = 409
     code = "RESOURCE_CONFLICT"
 
 
