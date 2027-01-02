@@ -12,14 +12,13 @@
     (function () {
       var saved = null;
       try { saved = localStorage.getItem('theme'); } catch (e) { }
-      var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.theme = saved === 'dark' ? 'dark' : 'light';
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=6.1">
+  <link rel="stylesheet" href="/static/styles.css?v=7.2">
 </head>
 
 <body>
@@ -71,6 +70,15 @@
   <main>
     <!-- ============ HỎI ĐÁP ============ -->
     <section class="view chat-view" id="view-hoi-dap" aria-label="Hỏi đáp" hidden>
+      <aside class="history" id="history" aria-label="Lịch sử trò chuyện">
+        <div class="history-head">
+          <h2>Lịch sử</h2>
+          <button type="button" class="icon-btn" id="newChatBtn" aria-label="Hội thoại mới" title="Hội thoại mới"><svg class="icon"><use href="#i-plus" /></svg></button>
+          <button type="button" class="icon-btn history-close" id="historyClose" aria-label="Đóng lịch sử"><svg class="icon"><use href="#i-close" /></svg></button>
+        </div>
+        <div class="history-list" id="historyList"></div>
+      </aside>
+
       <div class="chat-col">
         <div class="thread" id="thread">
           <div class="thread-inner">
@@ -88,7 +96,7 @@
               <span class="scope-label">Tìm trong</span>
               <select id="scopeSelect"><option value="all">Tất cả tài liệu</option></select>
             </label>
-            <button type="button" class="btn btn-quiet" id="clearChatBtn" hidden>Xóa hội thoại</button>
+            <button type="button" class="btn btn-quiet" id="historyBtn">Lịch sử</button>
             <button type="submit" class="send" id="sendBtn" aria-label="Gửi câu hỏi" title="Gửi (Enter)" disabled>
               <svg class="icon"><use href="#i-send" /></svg>
             </button>
@@ -96,13 +104,13 @@
         </form>
       </div>
 
-      <aside class="evidence" id="evidence" aria-label="Đoạn trích làm bằng chứng" hidden>
+      <aside class="evidence" id="evidence" aria-label="Đoạn nguồn của câu trả lời" hidden>
         <div class="evidence-head">
           <div>
-            <h2>Bằng chứng</h2>
+            <h2>Nguồn</h2>
             <p id="evidenceFor"></p>
           </div>
-          <button type="button" class="icon-btn" id="evidenceClose" aria-label="Đóng bảng bằng chứng"><svg class="icon"><use href="#i-close" /></svg></button>
+          <button type="button" class="icon-btn" id="evidenceClose" aria-label="Đóng bảng nguồn"><svg class="icon"><use href="#i-close" /></svg></button>
         </div>
         <div class="evidence-list" id="evidenceList"></div>
       </aside>
@@ -225,7 +233,7 @@
 
   <script src="/static/vendor/marked.min.js"></script>
   <script src="/static/vendor/purify.min.js"></script>
-  <script src="/static/app.js?v=6.1"></script>
+  <script src="/static/app.js?v=7.2"></script>
 </body>
 
 </html>

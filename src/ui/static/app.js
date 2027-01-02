@@ -8,10 +8,13 @@
   const $ = (id) => document.getElementById(id);
   const VIEWS = ['hoi-dap', 'tai-lieu', 'cau-hinh'];
   const EXTENSIONS = ['pdf', 'docx', 'txt'];
-  const TURNS_KEY = 'co3101-turns';
+  const CHATS_KEY = 'co3101-chats';
+  const OPEN_CHAT_KEY = 'co3101-open-chat';
+  const MAX_CHATS = 30;
 
   const state = {
-    turns: [],          // { id, question, partition, data?, error? }
+    chats: [],          // { id, time, turns: [{ id, question, partition, data?, error? }] }
+    chat: null,         // hội thoại đang mở
     pending: null,      // { turn, controller }
     evidenceTurn: null, // id của lượt đang mở bảng bằng chứng
     partitions: [],
@@ -189,7 +192,7 @@
 
   function renderChatEmpty() {
     const box = $('chatEmpty');
-    box.hidden = state.turns.length > 0;
+    box.hidden = state.chat.turns.length > 0;
     if (!state.stats) {
       box.replaceChildren();
     } else if (state.stats.vector_count === 0) {
@@ -201,23 +204,123 @@
     } else {
       box.replaceChildren(
         el('h1', {}, `Hỏi về ${number(state.stats.raw_files_count)} tài liệu của bạn`),
-        el('p', {}, 'Câu trả lời chỉ dựa trên tài liệu đã nạp. Bấm vào số trích dẫn để xem đoạn gốc.'),
+        el('p', {}, 'Câu trả lời chỉ dựa trên tài liệu đã nạp. Mỗi câu được trả lời riêng, nên hãy hỏi đủ ý trong từng câu.'),
       );
     }
   }
 
-  function saveTurns() {
-    try {
-      sessionStorage.setItem(TURNS_KEY, JSON.stringify(state.turns.filter((t) => t.data || t.error)));
-    } catch { /* hết dung lượng hoặc bị chặn: chỉ mất phần khôi phục khi tải lại trang */ }
+  // ------------------------------------------------------------- Lịch sử trò chuyện (lưu trong trình duyệt)
+  const newChat = () => ({ id: `chat-${Date.now()}`, time: Date.now(), turns: [] });
+
+  function saveChats() {
+    renderHistory(); // cũng sắp hội thoại mới nhất lên đầu
+    const saved = state.chats
+      .map((c) => ({ ...c, turns: c.turns.filter((t) => t.data || t.error) }))
+      .filter((c) => c.turns.length)
+      .slice(0, MAX_CHATS);
+    // Hết dung lượng thì bỏ dần hội thoại cũ nhất; bị chặn lưu thì chỉ mất phần lịch sử.
+    for (; ; saved.pop()) {
+      try {
+        localStorage.setItem(CHATS_KEY, JSON.stringify(saved));
+        break;
+      } catch {
+        if (!saved.length) break;
+      }
+    }
   }
 
-  function loadTurns() {
+  function readChats() {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(TURNS_KEY));
-      if (Array.isArray(saved)) state.turns = saved;
-    } catch { /* bỏ qua dữ liệu hỏng */ }
+      const saved = JSON.parse(localStorage.getItem(CHATS_KEY));
+      return Array.isArray(saved) ? saved.filter((c) => c?.id && Array.isArray(c.turns)) : [];
+    } catch {
+      return [];
+    }
   }
+
+  /** Tải lại trang thì mở tiếp hội thoại cũ; mở tab mới thì bắt đầu hội thoại mới. */
+  function loadChats() {
+    state.chats = readChats();
+    let open = null;
+    try { open = sessionStorage.getItem(OPEN_CHAT_KEY); } catch { /* bị chặn */ }
+    state.chat = state.chats.find((c) => c.id === open);
+    if (!state.chat) {
+      state.chat = newChat();
+      state.chats.unshift(state.chat);
+    }
+  }
+
+  function openChat(chat) {
+    state.chat = chat;
+    try { sessionStorage.setItem(OPEN_CHAT_KEY, chat.id); } catch { /* bị chặn */ }
+    closeEvidence();
+    closeHistory();
+    renderTurns();
+    renderChatEmpty();
+    renderHistory();
+    $('thread').scrollTop = $('thread').scrollHeight;
+  }
+
+  function startChat() {
+    if (state.chat.turns.length) {
+      state.chats = state.chats.filter((c) => c.turns.length);
+      state.chats.unshift(newChat());
+      openChat(state.chats[0]);
+    }
+    closeHistory();
+    $('question').focus();
+  }
+
+  function confirmDeleteChat(chat) {
+    openDialog({
+      title: 'Xóa hội thoại?',
+      text: `“${chat.turns[0].question}” và các câu trả lời trong đó sẽ bị xóa. Tài liệu không bị ảnh hưởng.`,
+      ok: 'Xóa hội thoại',
+      danger: true,
+      onOk: () => {
+        if (chat.turns.includes(state.pending?.turn)) state.pending.controller.abort();
+        state.chats = state.chats.filter((c) => c !== chat);
+        if (chat === state.chat) {
+          state.chats.unshift(newChat());
+          openChat(state.chats[0]);
+        }
+        saveChats();
+      },
+    });
+  }
+
+  function renderHistory() {
+    state.chats.sort((a, b) => b.time - a.time);
+    const day = (time) => new Date(time).setHours(0, 0, 0, 0);
+    const today = day(Date.now());
+    const yesterday = day(today - 1);
+    const groups = new Map();
+    for (const chat of state.chats) {
+      if (!chat.turns.length) continue;
+      const d = day(chat.time);
+      const name = d >= today ? 'Hôm nay' : d === yesterday ? 'Hôm qua' : 'Trước đó';
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(chat);
+    }
+    if (!groups.size) {
+      $('historyList').replaceChildren(el('p', { class: 'history-empty' }, 'Các câu hỏi của bạn sẽ hiện ở đây.'));
+      return;
+    }
+    $('historyList').replaceChildren(...[...groups].flatMap(([name, chats]) => [
+      el('h3', {}, name),
+      el('ul', {}, chats.map((chat) => el('li', { class: 'history-row' },
+        el('button', {
+          type: 'button', class: 'history-item', title: chat.turns[0].question,
+          'aria-current': chat === state.chat && 'true', onclick: () => openChat(chat),
+        }, chat.turns[0].question),
+        el('button', {
+          type: 'button', class: 'icon-btn danger', 'aria-label': `Xóa hội thoại: ${chat.turns[0].question}`,
+          title: 'Xóa hội thoại', onclick: () => confirmDeleteChat(chat),
+        }, icon('trash'))))),
+    ]));
+  }
+
+  const closeHistory = () => $('history').classList.remove('open');
 
   function renderMarkdown(text) {
     const box = el('div', { class: 'answer' });
@@ -246,11 +349,29 @@
     for (const node of nodes) {
       const parts = node.data.split(/(\[\d+(?:\s*,\s*\d+)*\])/);
       if (parts.length === 1) continue;
-      node.replaceWith(...parts.map((part, i) => {
-        if (i % 2 === 0) return part;
+      const idsOf = (part) => {
         const ids = part.slice(1, -1).split(',').map((s) => parseInt(s, 10));
-        if (!ids.every((id) => id >= 1 && id <= count)) return part;
-        const group = el('span', { class: 'cites' });
+        return ids.every((id) => id >= 1 && id <= count) ? ids : null;
+      };
+      const out = [];
+      let group = null; // nhóm số liền trước, để [1][2] nằm chung một cụm
+      parts.forEach((part, i) => {
+        const ids = i % 2 ? idsOf(part) : null;
+        if (!ids) {
+          const beforeCite = i % 2 === 0 && i + 1 < parts.length && idsOf(parts[i + 1]);
+          if (beforeCite && group && !part.trim()) return;
+          group = null;
+          if (!beforeCite) {
+            out.push(part);
+            return;
+          }
+          // Số đứng sát và không rớt dòng khỏi từ liền trước, như chú thích trong Word.
+          const text = part.trimEnd();
+          const word = /\S{1,24}$/.exec(text)?.[0] ?? '';
+          group = el('span', { class: 'cites' }, word);
+          out.push(text.slice(0, text.length - word.length), group);
+          return;
+        }
         ids.forEach((id) => group.append(el('button', {
           type: 'button',
           class: 'cite',
@@ -258,14 +379,21 @@
           title: [turn.data.evidences[id - 1].source, pageLabel(turn.data.evidences[id - 1])].filter(Boolean).join(', '),
           onclick: () => openEvidence(turn, id),
         }, String(id))));
-        return group;
-      }));
+      });
+      node.replaceWith(...out);
     }
   }
 
   function notice(type, title, text) {
     return el('div', { class: `notice ${type}` }, icon('alert'), el('div', {}, el('strong', {}, title), el('p', {}, text)));
   }
+
+  const isModelError = (data) =>
+    data.model_used.startsWith('Generation-Error') || data.answer.startsWith('Lỗi kết nối mô hình');
+
+  /** Ẩn nguồn khi mô hình không trích dẫn và mọi đoạn đều gần như không liên quan. */
+  const hasSources = (data) => data.evidences.length > 0
+    && (isModelError(data) || /\[\d/.test(data.answer) || data.evidences.some((e) => e.score >= 0.01));
 
   function renderAnswer(turn) {
     const { data } = turn;
@@ -284,8 +412,11 @@
         linkCitations(box, turn);
         parts.push(box);
       }
-    } else if (data.model_used.startsWith('Generation-Error') || data.answer.startsWith('Lỗi kết nối mô hình')) {
-      parts.push(notice('error', 'Không gọi được mô hình ngôn ngữ', data.answer));
+    } else if (isModelError(data)) {
+      // Máy chủ không phân biệt được nguyên nhân khi nhãn lỗi không kèm mã HTTP.
+      parts.push(notice('error', 'Không gọi được mô hình ngôn ngữ', data.model_used === 'Generation-Error'
+        ? 'Có thể do mất mạng, hết lượt dùng Gemini hoặc sai tên mô hình trong tệp .env. Bạn vẫn xem được các đoạn nguồn bên dưới.'
+        : data.answer));
     } else {
       const box = renderMarkdown(data.answer);
       linkCitations(box, turn);
@@ -293,17 +424,14 @@
     }
 
     const actions = el('div', { class: 'turn-actions' });
-    if (count > 0) {
-      actions.append(el('button', { type: 'button', class: 'btn btn-evidence', onclick: () => openEvidence(turn) },
-        icon('file'), `Xem ${count} đoạn bằng chứng`));
+    if (hasSources(data)) {
+      actions.append(el('button', { type: 'button', class: 'btn btn-evidence', onclick: () => toggleEvidence(turn) },
+        icon('file'), `Nguồn (${count})`));
     }
     actions.append(el('button', {
       type: 'button', class: 'btn btn-quiet', onclick: () => copyAnswer(turn),
-    }, icon('copy'), 'Sao chép'));
+    }, icon('copy'), 'Sao chép'), el('span', { class: 'trace' }, `${decimal(data.latency_seconds, 1)} giây`));
     parts.push(actions);
-
-    parts.push(el('p', { class: 'trace' },
-      `${decimal(data.latency_seconds, 1)} giây`));
     return parts;
   }
 
@@ -316,7 +444,7 @@
         }, icon('trash'))));
 
     if (turn.data) {
-      node.append(...renderAnswer(turn));
+      node.append(el('div', { class: 'answer-card' }, renderAnswer(turn)));
     } else if (turn.error) {
       node.append(
         notice('error', 'Chưa trả lời được', turn.error),
@@ -334,13 +462,12 @@
   }
 
   function renderTurns() {
-    $('turns').replaceChildren(...state.turns.map(renderTurn));
+    $('turns').replaceChildren(...state.chat.turns.map(renderTurn));
     updateChatChrome();
   }
 
   function updateChatChrome() {
-    $('clearChatBtn').hidden = state.turns.length === 0;
-    $('chatEmpty').hidden = state.turns.length > 0;
+    $('chatEmpty').hidden = state.chat.turns.length > 0;
     const button = $('sendBtn');
     const busy = Boolean(state.pending);
     button.disabled = !busy && !$('question').value.trim();
@@ -372,12 +499,11 @@
       state.pending = null;
     }
 
-    if (state.turns.includes(turn)) {
+    // Người dùng có thể đã chuyển sang hội thoại khác trong lúc chờ: vẫn lưu, chỉ không vẽ lại.
+    if (state.chats.some((c) => c.turns.includes(turn))) saveChats();
+    if (state.chat.turns.includes(turn)) {
       updateTurn(turn);
-      saveTurns();
       $(turn.id).scrollIntoView({ block: 'start' });
-      // Màn hình rộng: mở sẵn bằng chứng cạnh câu trả lời. Màn hình hẹp: bảng che nội dung nên chờ bấm.
-      if (turn.data?.evidences.length && matchMedia('(min-width: 1080px)').matches) openEvidence(turn);
     }
     updateChatChrome();
   }
@@ -390,7 +516,10 @@
       question,
       partition: $('scopeSelect').value || 'all',
     };
-    state.turns.push(turn);
+    state.chat.turns.push(turn);
+    state.chat.time = Date.now();
+    try { sessionStorage.setItem(OPEN_CHAT_KEY, state.chat.id); } catch { /* bị chặn */ }
+    renderHistory();
     $('turns').append(renderTurn(turn));
     $('question').value = '';
     resizeQuestion();
@@ -408,16 +537,16 @@
 
   function deleteTurn(turn) {
     if (state.pending?.turn === turn) state.pending.controller.abort();
-    state.turns = state.turns.filter((t) => t !== turn);
+    state.chat.turns = state.chat.turns.filter((t) => t !== turn);
     if (state.evidenceTurn === turn.id) closeEvidence();
     $(turn.id)?.remove();
-    saveTurns();
+    saveChats();
     updateChatChrome();
     renderChatEmpty();
   }
 
   async function copyAnswer(turn) {
-    const sources = turn.data.evidences.map((e) => [`[${e.citation_id}] ${e.source}`, pageLabel(e)].filter(Boolean).join(', '));
+    const sources = (hasSources(turn.data) ? turn.data.evidences : []).map((e) => [`[${e.citation_id}] ${e.source}`, pageLabel(e)].filter(Boolean).join(', '));
     try {
       await navigator.clipboard.writeText([turn.data.answer, sources.join('\n')].filter(Boolean).join('\n\n'));
       toast('Đã sao chép câu trả lời và nguồn');
@@ -447,6 +576,11 @@
     } else {
       $('evidenceList').scrollTop = 0;
     }
+  }
+
+  function toggleEvidence(turn) {
+    if (state.evidenceTurn === turn.id) closeEvidence();
+    else openEvidence(turn);
   }
 
   function closeEvidence() {
@@ -761,23 +895,21 @@
     }
   });
   $('question').addEventListener('input', () => { resizeQuestion(); updateChatChrome(); });
-  $('clearChatBtn').addEventListener('click', () => openDialog({
-    title: 'Xóa hội thoại?',
-    text: 'Mọi câu hỏi và câu trả lời trên màn hình sẽ bị xóa. Tài liệu không bị ảnh hưởng.',
-    ok: 'Xóa hội thoại',
-    danger: true,
-    onOk: () => {
-      state.pending?.controller.abort();
-      state.turns = [];
-      saveTurns();
-      closeEvidence();
-      renderTurns();
-      renderChatEmpty();
-    },
-  }));
+  $('newChatBtn').addEventListener('click', startChat);
+  $('historyBtn').addEventListener('click', () => { $('history').classList.add('open'); $('historyClose').focus(); });
+  $('historyClose').addEventListener('click', closeHistory);
+  // Một tab khác vừa đổi lịch sử: lấy bản mới để lần lưu sau không ghi đè mất.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== CHATS_KEY || state.pending) return;
+    const saved = readChats().filter((c) => c.id !== state.chat.id);
+    state.chats = [state.chat, ...saved].sort((a, b) => b.time - a.time);
+    renderHistory();
+  });
   $('evidenceClose').addEventListener('click', closeEvidence);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('dialog').open && !$('viewer').open && !$('evidence').hidden) closeEvidence();
+    if (e.key !== 'Escape' || $('dialog').open || $('viewer').open) return;
+    if ($('history').classList.contains('open')) closeHistory();
+    else if (!$('evidence').hidden) closeEvidence();
   });
 
   $('newPartitionBtn').addEventListener('click', createPartition);
@@ -831,7 +963,8 @@
   });
   window.addEventListener('hashchange', showView);
 
-  loadTurns();
+  loadChats();
   renderTurns();
+  renderHistory();
   showView();
 })();
