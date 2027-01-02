@@ -115,7 +115,7 @@ class LLMClient:
         model_name: Optional[str] = None,
     ):
         self.gemini_key = (gemini_api_key if gemini_api_key is not None else (GEMINI_API_KEY or "")).strip()
-        self.model_name = (model_name or LLM_MODEL_NAME or "gemini-3.8-flash").strip()
+        self.model_name = (model_name or LLM_MODEL_NAME or "gemini-flash-lite-latest").strip()
 
     def generate_response(
         self,

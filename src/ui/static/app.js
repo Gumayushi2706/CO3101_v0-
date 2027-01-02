@@ -303,12 +303,7 @@
     parts.push(actions);
 
     parts.push(el('p', { class: 'trace' },
-      `${decimal(data.latency_seconds, 1)} giây`,
-      ` · Ngữ nghĩa ${data.dense_count}`,
-      ` · Từ khóa ${data.sparse_count}`,
-      ` · Hợp nhất ${data.fused_count}`,
-      ` · Chọn ${data.filtered_count}`,
-      ` · ${partitionName(data.partition_used)}`));
+      `${decimal(data.latency_seconds, 1)} giây`));
     return parts;
   }
 
@@ -711,15 +706,6 @@
       ['Chưa lập chỉ mục', number(state.documents.filter((d) => !d.is_indexed).length)],
       ['Vector trong Qdrant', number(s.vector_count)],
       ['Đoạn trong BM25', number(s.bm25_count)],
-    ]);
-    facts($('systemFacts'), [
-      ['Mô hình sinh câu trả lời', s.current_model],
-      ['Mô hình nhúng', `${s.embedding_model} (${number(s.embedding_dim)} chiều)`],
-      ['HNSW', `M ${s.hnsw_m}, efC ${s.hnsw_ef_construction}, efS ${s.hnsw_ef_search}`],
-      ['Ngưỡng tương đồng cosine', decimal(s.similarity_threshold, 2)],
-      ['Ứng viên ngữ nghĩa / từ khóa', `${s.vector_top_k} / ${s.bm25_top_k}`],
-      ['Giữ lại sau hợp nhất RRF', s.rrf_top_n],
-      ['Đoạn bằng chứng mỗi câu', s.top_k],
     ]);
   }
 
