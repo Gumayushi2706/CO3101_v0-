@@ -43,7 +43,7 @@ Mở trình duyệt tại:
 
 | Tab | Chức năng chính |
 |---|---|
-| **Hỏi đáp** | Đặt câu hỏi, chọn phân vùng; bấm trích dẫn `[1]`, `[2]`, `[3]` để xem đoạn gốc và tô vàng vị trí trên trang PDF |
+| **Hỏi đáp** | Đặt câu hỏi, chọn phân vùng; bấm trích dẫn `[1]`, `[2]`, `[3]` để xem đoạn gốc và tô vàng vị trí trên trang PDF; xem lại lịch sử trò chuyện |
 | **Tài liệu** | Tạo/xóa phân vùng, bấm chọn tải lên tệp PDF/DOCX/TXT, tìm kiếm và xóa tài liệu |
 | **Cấu hình** | Chỉnh kích thước đoạn, độ chồng lấp và nạp/lập lại chỉ mục |
 
