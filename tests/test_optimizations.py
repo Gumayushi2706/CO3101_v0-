@@ -1,5 +1,6 @@
 import sys
 import os
+import tempfile
 
 # Ensure project root in sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -11,6 +12,7 @@ from src.retrieval.post_processing import filter_and_reorder_contexts, reciproca
 from src.retrieval.bm25_search import BM25Retriever
 from src.retrieval.reranker import RerankerEngine
 import numpy as np
+import pymupdf
 
 print("--- RUNNING CORE RAG COMPONENT TEST SUITE ---")
 
@@ -75,14 +77,19 @@ print("-> Cross-Encoder Reranking: PASS")
 # 7. Test DocumentLoader with PyMuPDF
 from src.ingestion.loader import DocumentLoader
 loader = DocumentLoader()
-pdf_path = "Demo_1.pdf" if os.path.exists("Demo_1.pdf") else ("Slide.pdf" if os.path.exists("Slide.pdf") else None)
-if pdf_path:
+with tempfile.TemporaryDirectory() as tmp_dir:
+    # Tự tạo PDF mẫu để bài kiểm thử luôn chạy, không phụ thuộc tệp có sẵn trên máy
+    pdf_path = os.path.join(tmp_dir, "sample.pdf")
+    sample = pymupdf.open()
+    sample.new_page().insert_text((72, 72), "CO3101 first page")
+    sample.new_page().insert_text((72, 72), "Qdrant second page")
+    sample.save(pdf_path)
+    sample.close()
     pages = loader.load_file(pdf_path)
-    print(f"[7] Loaded {len(pages)} pages from {pdf_path}")
-    assert len(pages) > 0, "PDF loading failed, 0 pages loaded"
-    print("-> PyMuPDF Document Loader: PASS")
-else:
-    print("[7] No PDF sample found, skipping PDF test")
+print(f"[7] Loaded {len(pages)} pages from sample.pdf")
+assert [p["page"] for p in pages] == [1, 2], "PDF page numbers were not preserved"
+assert "Qdrant" in pages[1]["content"], "PDF text was not extracted"
+print("-> PyMuPDF Document Loader: PASS")
 
 # 8. Test Missing API Key Handling
 from src.generation.llm_client import LLMClient

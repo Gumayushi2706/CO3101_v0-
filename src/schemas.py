@@ -153,12 +153,39 @@ class DocumentsListResponse(BaseModel):
     documents: List[DocumentInfo]
 
 
+class FailedFile(BaseModel):
+    name: str
+    reason: str
+
+
 class UploadDocumentsResponse(BaseModel):
     status: str
     partition: str
     uploaded_files: List[str]
+    failed_files: List[FailedFile] = Field(default_factory=list)
     new_chunks: int
     total_vectors: int
+
+
+class LocateRequest(BaseModel):
+    filename: str
+    partition: Optional[str] = "default"
+    page: Optional[int] = None
+    text: str = Field(..., min_length=1, max_length=20000)
+
+
+class LocateResponse(BaseModel):
+    """Where a passage sits in its document: a page image with boxes (PDF) or surrounding text."""
+    kind: str
+    found: bool
+    page: Optional[int] = None
+    page_count: Optional[int] = None
+    image: Optional[str] = None
+    rects: List[List[float]] = Field(default_factory=list)
+    before: str = ""
+    match: str = ""
+    after: str = ""
+    position_percent: Optional[int] = None
 
 
 class DeleteDocumentResponse(BaseModel):

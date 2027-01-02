@@ -12,6 +12,7 @@ import numpy as np
 
 from src.pipeline import RagPipeline
 from src.retrieval.qdrant_store import QdrantVectorStore
+from src.ui import storage
 from src.ui.exceptions import InvalidInputError, ResourceNotFoundError
 from src.ui.routers import documents, system
 from src.schemas import IncrementalIndexResponse
@@ -24,7 +25,7 @@ class TestTV2Sync(unittest.TestCase):
         self.root = Path(temp.name) / "raw"
         self.root.mkdir()
         self.storage = Path(temp.name) / "qdrant"
-        raw_patch = patch.object(documents, "RAW_DATA_DIR", self.root)
+        raw_patch = patch.object(storage, "RAW_DATA_DIR", self.root)
         raw_patch.start()
         self.addCleanup(raw_patch.stop)
         self.embed = Mock(dimension=2)
@@ -112,8 +113,10 @@ class TestTV2Sync(unittest.TestCase):
             asyncio.run(delete("demo.txt", self.p, "A"))
         with self.assertRaises(InvalidInputError):
             asyncio.run(delete("demo.txt", self.p, "all"))
+        with self.assertRaises(InvalidInputError):
+            asyncio.run(delete("demo.txt", self.p))
         self.assertTrue(root.exists() and b.exists())
-        self.assertEqual(asyncio.run(delete("demo.txt", self.p))["removed_chunks"], 1)
+        self.assertEqual(asyncio.run(delete("demo.txt", self.p, "default"))["removed_chunks"], 1)
         self.assertFalse(root.exists())
         self.assertTrue(b.exists())
         self.assert_hits("B", "bravo")
@@ -150,14 +153,13 @@ class TestTV2Sync(unittest.TestCase):
     def test_incremental_api_counts_files(self):
         self.write("A", "alpha")
         self.write("B", "bravo")
-        with patch.object(system, "RAW_DATA_DIR", self.root):
-            for n in (2, 0):
-                result = asyncio.run(system.incremental_index(self.p))
-                response = IncrementalIndexResponse(**result)
-                self.assertEqual(response.new_files, n)
-                self.assertEqual(response.new_chunks, n)
-                self.assertEqual(response.total_vectors, 2)
-                self.check_sync()
+        for n in (2, 0):
+            result = asyncio.run(system.incremental_index(self.p))
+            response = IncrementalIndexResponse(**result)
+            self.assertEqual(response.new_files, n)
+            self.assertEqual(response.new_chunks, n)
+            self.assertEqual(response.total_vectors, 2)
+            self.check_sync()
 
     def test_upgrade_old_payload_once(self):
         f = self.write("A", "alpha")

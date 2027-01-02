@@ -3,10 +3,11 @@ Document partition management endpoints.
 """
 
 import shutil
+from collections import Counter
 
 from fastapi import APIRouter, Depends
+from fastapi.concurrency import run_in_threadpool
 
-from src.config import RAW_DATA_DIR
 from src.pipeline import RagPipeline
 from src.schemas import (
     CreatePartitionRequest,
@@ -14,6 +15,7 @@ from src.schemas import (
     PartitionsResponse,
     StatusMessageResponse,
 )
+from src.ui import storage
 from src.ui.dependencies import get_pipeline
 from src.ui.exceptions import (
     InvalidInputError,
@@ -27,34 +29,11 @@ router = APIRouter(prefix="/api/partitions", tags=["Partitions"])
 
 @router.get("", response_model=PartitionsResponse)
 async def list_partitions(rag_pipeline: RagPipeline = Depends(get_pipeline)):
-    RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    default_files = [
-        f for f in RAW_DATA_DIR.glob("*.*") if f.is_file() and not f.name.startswith(".")
-    ]
-    subfolders = sorted(
-        [d for d in RAW_DATA_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")],
-        key=lambda x: x.name,
+    file_counts = Counter(part.lower() for part, _ in storage.iter_documents())
+    chunk_counts = Counter(
+        str(m.get("partition") or "default").lower()
+        for m in rag_pipeline.vector_store.chunks_metadata
     )
-
-    part_chunk_counts: dict[str, int] = {}
-    if rag_pipeline.vector_store.chunks_metadata:
-        for m in rag_pipeline.vector_store.chunks_metadata:
-            p = str(m.get("partition", "default"))
-            part_chunk_counts[p] = part_chunk_counts.get(p, 0) + 1
-
-    total_files = len(default_files)
-    sub_parts = []
-    for d in subfolders:
-        sub_files = [f for f in d.glob("*.*") if f.is_file() and not f.name.startswith(".")]
-        total_files += len(sub_files)
-        sub_parts.append({
-            "id": d.name,
-            "name": d.name,
-            "is_default": False,
-            "is_all": False,
-            "file_count": len(sub_files),
-            "vector_count": part_chunk_counts.get(d.name, 0),
-        })
 
     partitions = [
         {
@@ -62,40 +41,37 @@ async def list_partitions(rag_pipeline: RagPipeline = Depends(get_pipeline)):
             "name": "Tất cả tài liệu",
             "is_default": False,
             "is_all": True,
-            "file_count": total_files,
+            "file_count": sum(file_counts.values()),
             "vector_count": rag_pipeline.vector_store.count,
-        },
-        {
-            "id": "default",
-            "name": "Default",
-            "is_default": True,
-            "is_all": False,
-            "file_count": len(default_files),
-            "vector_count": part_chunk_counts.get("default", 0),
-        },
-        *sub_parts,
+        }
     ]
+    for name in ["default", *(d.name for d in storage.list_partition_dirs())]:
+        is_default = name == storage.DEFAULT_PARTITION
+        partitions.append({
+            "id": name,
+            "name": "Default" if is_default else name,
+            "is_default": is_default,
+            "is_all": False,
+            "file_count": file_counts[name.lower()],
+            "vector_count": chunk_counts[name.lower()],
+        })
     return {"partitions": partitions}
 
 
 @router.post("", response_model=StatusMessageResponse)
 async def create_partition(req: CreatePartitionRequest):
-    name = req.name.strip()
-    if not name:
-        raise InvalidInputError("Tên phân vùng không được để trống")
-
-    invalid_chars = set(r'\/:*?"<>|')
-    if any(ch in invalid_chars for ch in name) or name.startswith("."):
-        raise InvalidInputError("Tên phân vùng chứa ký tự không hợp lệ")
-
-    if name.lower() in ("default", "all", "chung", "tất cả"):
+    name = storage.validate_partition_name(req.name)
+    if name.lower() in storage.DEFAULT_ALIASES:
         raise ResourceConflictError("Tên phân vùng trùng với phân vùng hệ thống")
 
-    part_dir = RAW_DATA_DIR / name
+    part_dir, _ = storage.resolve_partition(name)
     if part_dir.exists():
         raise ResourceConflictError("Phân vùng này đã tồn tại")
 
-    part_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        part_dir.mkdir(parents=True)
+    except OSError as exc:
+        raise StorageOperationError(f"Không thể tạo thư mục phân vùng: {exc}") from exc
     return {"status": "success", "message": f"Đã tạo phân vùng '{name}' thành công"}
 
 
@@ -104,24 +80,22 @@ async def delete_partition(
     partition_name: str,
     rag_pipeline: RagPipeline = Depends(get_pipeline),
 ):
-    clean_name = partition_name.strip()
-    if clean_name.lower() in ("default", "all", "chung", "tất cả"):
+    part_dir, name = storage.resolve_partition(partition_name)
+    if name == storage.DEFAULT_PARTITION:
         raise InvalidInputError("Không thể xóa phân vùng mặc định")
+    if not part_dir.is_dir():
+        raise ResourceNotFoundError(f"Không tìm thấy phân vùng '{name}'")
 
-    part_dir = RAW_DATA_DIR / clean_name
-    if not part_dir.exists() or not part_dir.is_dir():
-        raise ResourceNotFoundError(f"Không tìm thấy phân vùng '{clean_name}'")
-
-    try:
-        shutil.rmtree(part_dir)
-    except Exception as exc:
-        raise StorageOperationError(f"Lỗi khi xóa thư mục phân vùng: {exc}") from exc
-
-    removed_chunks = rag_pipeline.remove_partition(clean_name)
+    async with storage.index_lock:
+        try:
+            await run_in_threadpool(shutil.rmtree, part_dir)
+        except OSError as exc:
+            raise StorageOperationError(f"Lỗi khi xóa thư mục phân vùng: {exc}") from exc
+        removed_chunks = await run_in_threadpool(rag_pipeline.remove_partition, name)
 
     return {
         "status": "success",
-        "message": f"Đã xóa thành công phân vùng '{clean_name}'",
+        "message": f"Đã xóa thành công phân vùng '{name}'",
         "removed_chunks": removed_chunks,
         "total_vectors": rag_pipeline.vector_store.count,
     }
