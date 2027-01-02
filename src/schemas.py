@@ -16,7 +16,7 @@ class Chunk(BaseModel):
     page: Optional[int] = Field(None, description="Page number where the chunk originates (1-indexed)")
     char_start: Optional[int] = Field(None, description="Start character offset in page/document")
     char_end: Optional[int] = Field(None, description="End character offset in page/document")
-    score: Optional[float] = Field(None, description="Cosine similarity score (tau) from vector retrieval")
+    score: Optional[float] = Field(None, description="Cosine on dense retrieval, reranker score in final contexts")
 
 
 class Evidence(BaseModel):
@@ -29,7 +29,7 @@ class Evidence(BaseModel):
     source: str = Field(..., description="Origin file name")
     partition: Optional[str] = Field("default", description="Partition name")
     page: Optional[int] = Field(None, description="Page number (1-indexed)")
-    score: float = Field(..., description="Cosine similarity score (tau)")
+    score: float = Field(..., description="Cross-encoder reranker score")
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -49,14 +49,21 @@ class RagResponse(BaseModel):
     """
     question: str = Field(..., description="Original user query q")
     answer: str = Field(..., description="Generated natural language answer a")
+    # Module interface only. The HTTP endpoint already sends the text via evidences.
+    contexts: List[Chunk] = Field(default_factory=list, max_length=3, exclude=True)
     evidences: List[Evidence] = Field(default_factory=list, description="Transparent citation evidence set E")
     latency_seconds: float = Field(0.0, description="End-to-end execution latency in seconds")
     model_used: str = Field("unknown", description="LLM provider and model used to generate answer")
-    dense_count: int = Field(15, description="Number of candidate chunks from dense HNSW search (top 15)")
+    dense_count: int = Field(15, description="Dense candidates after cosine filtering")
     sparse_count: int = Field(15, description="Number of candidate chunks from sparse BM25 search (top 15)")
     fused_count: int = Field(10, description="Total chunks selected after fusion (top 10)")
-    filtered_count: int = Field(0, description="Number of chunks retained after tau thresholding")
+    filtered_count: int = Field(0, description="Final evidence count after reranking")
     partition_used: Optional[str] = Field("all", description="Target partition used for search filtering")
+
+    @property
+    def latency_ms(self) -> int:
+        """Elapsed milliseconds for Python callers of RagPipeline.query."""
+        return round(self.latency_seconds * 1000)
 
 
 # ---------------------------------------------------------------------------

@@ -273,9 +273,18 @@
     const parts = [];
 
     if (data.model_used.startsWith('Extractive-Fallback')) {
-      parts.push(notice('warn', 'Chưa có GEMINI_API_KEY',
-        'Hệ thống chỉ tìm đoạn liên quan, chưa sinh câu trả lời. Thêm khóa vào tệp .env rồi khởi động lại máy chủ.'));
-    } else if (data.answer.startsWith('Lỗi kết nối mô hình')) {
+      const noKey = data.model_used.includes('No API Key');
+      parts.push(notice('warn',
+        noKey ? 'Chưa có GEMINI_API_KEY' : 'Mô hình tạm thời không phản hồi',
+        noKey
+          ? 'Hệ thống chỉ tìm đoạn liên quan, chưa sinh câu trả lời. Thêm khóa vào tệp .env rồi khởi động lại máy chủ.'
+          : 'Đang hiển thị đoạn trích có độ phù hợp cao nhất để đối chiếu.'));
+      if (data.answer) {
+        const box = renderMarkdown(data.answer);
+        linkCitations(box, turn);
+        parts.push(box);
+      }
+    } else if (data.model_used.startsWith('Generation-Error') || data.answer.startsWith('Lỗi kết nối mô hình')) {
       parts.push(notice('error', 'Không gọi được mô hình ngôn ngữ', data.answer));
     } else {
       const box = renderMarkdown(data.answer);

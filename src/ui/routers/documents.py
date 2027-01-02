@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from src.pipeline import RagPipeline
+from src.retrieval.qdrant_store import document_key, file_digest
 from src.schemas import (
     DeleteDocumentResponse,
     DocumentsListResponse,
@@ -34,14 +35,29 @@ async def list_documents(
     partition: Optional[str] = Query(None),
     rag_pipeline: RagPipeline = Depends(get_pipeline),
 ):
+    return await run_in_threadpool(_list_documents_sync, partition, rag_pipeline)
+
+
+def _list_documents_sync(partition: Optional[str], rag_pipeline: RagPipeline) -> dict:
     target_part = None if storage.is_all_partitions(partition) else partition.strip().lower()
-    indexed_sources = rag_pipeline.vector_store.get_indexed_sources()
+    versions = rag_pipeline.vector_store.indexed_versions()
+    legacy = {
+        document_key(m.get("partition"), m["source"])
+        for m in rag_pipeline.vector_store.chunks_metadata
+        if not m.get("source_sha256")
+    }
 
     files_data = []
     for part, f in storage.iter_documents():
         if target_part and part.lower() != target_part:
             continue
         stat = f.stat()
+        key = document_key(part, f.name)
+        # Legacy payloads lack a digest until the first incremental refresh.
+        if key in versions and versions[key] is None:
+            is_indexed = key in legacy
+        else:
+            is_indexed = key in versions and versions[key] == file_digest(f)
         files_data.append({
             "name": f.name,
             "partition": part,
@@ -50,8 +66,7 @@ async def list_documents(
             "modified_time": time.strftime(
                 "%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)
             ),
-            # Khóa "phân vùng/tên tệp": hai phân vùng có thể chứa tệp trùng tên.
-            "is_indexed": f"{part.lower()}/{f.name}" in indexed_sources,
+            "is_indexed": is_indexed,
         })
     return {"documents": files_data}
 

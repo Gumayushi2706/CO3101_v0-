@@ -5,10 +5,10 @@ Kết nối 5 bước: Ingestion -> BGE-M3 Embedding -> HNSW Indexing -> Noise F
 """
 
 import time
-import unicodedata
-import re
 from pathlib import Path
 from typing import List, Optional, Union, Dict, Any
+
+import numpy as np
 
 # Base imports
 from src.config import (
@@ -33,36 +33,9 @@ from src.retrieval import (
     filter_and_reorder_contexts,
     reciprocal_rank_fusion,
 )
+from src.retrieval.post_processing import clean_and_normalize_query, reorder_for_prompt
+from src.retrieval.qdrant_store import document_key, file_digest
 from src.generation.llm_client import LLMClient, build_rag_prompt, SYSTEM_PROMPT_ANTI_HALLUCINATION
-
-
-def clean_and_normalize_query(query: str) -> str:
-    """
-    Chuẩn hóa làm sạch câu hỏi đầu vào trước khi nhúng vector:
-    1. Chuẩn hóa Unicode NFC (tương thích toàn diện tiếng Việt).
-    2. Dọn dẹp khoảng trắng thừa, tab, xuống dòng.
-    3. Loại bỏ dấu câu vô nghĩa ở đầu câu.
-    4. Rút gọn dấu câu lặp lại liên tiếp ở cuối câu (ví dụ '???' -> '?').
-    """
-    if not query:
-        return ""
-
-    # 1. Unicode NFC
-    q = unicodedata.normalize("NFC", query)
-
-    # 2. Xóa khoảng trắng thừa và ký tự điều khiển
-    q = re.sub(r"[\r\n\t]+", " ", q)
-    q = re.sub(r"\s+", " ", q).strip()
-
-    # 3. Xóa dấu câu vô nghĩa ở đầu câu
-    q = re.sub(r"^[\.\,\;\:\?\!\-\_\=\+\*\/\\\s]+", "", q).strip()
-
-    # 4. Rút gọn dấu câu lặp lại liên tiếp ở cuối câu
-    q = re.sub(r"\?+", "?", q)
-    q = re.sub(r"\!+", "!", q)
-    q = re.sub(r"\.+", ".", q)
-
-    return q
 
 
 class RagPipeline:
@@ -103,92 +76,85 @@ class RagPipeline:
         if self.vector_store.count > 0:
             self.bm25_retriever.fit(self.vector_store.chunks)
 
+    def ingest_file(self, file_path: Union[str, Path]) -> int:
+        """Index one file, preserving unrelated documents."""
+        return self.ingest_files([file_path], append=True)
+
+    def rebuild_index(self, dir_path: Union[str, Path] = RAW_DATA_DIR) -> Dict[str, Any]:
+        """Replace the index with the contents of the full data root."""
+        return self.ingest_directory(dir_path, incremental=False)
+
     def ingest_files(self, file_paths: List[Union[str, Path]], append: bool = False) -> int:
-        """
-        Ingests a list of document files, computes embeddings, and updates the HNSW index.
-        If append=True: appends new chunks incrementally.
-        If append=False: re-initializes a fresh index from scratch (Full Rebuild).
-        Returns the number of new indexed chunks.
-        """
-        all_pages = []
-        for fp in file_paths:
-            pages = self.loader.load_file(fp)
-            all_pages.extend(pages)
+        """Append replaces only the supplied documents. Preserve the integer return type."""
+        return self._index_files([Path(fp) for fp in file_paths], append=append)["new_chunks"]
 
-        if not all_pages:
-            print("[RagPipeline] No valid content found in provided files.")
-            return 0
+    def _index_files(
+        self, paths: List[Path], *, append: bool, root: Optional[Path] = None,
+        skip_unchanged: bool = False,
+    ) -> Dict[str, Any]:
+        versions = self.vector_store.indexed_versions() if append else {}
+        replacements, names, pages = {}, [], []
+        for f in paths:
+            if root is not None:
+                part = "default" if f.parent == root else f.parent.name
+            else:
+                part = f.parent.name
+                if not part or part.lower() in ("data", "raw"):
+                    part = "default"
+            key = document_key(part, f.name)
+            digest = file_digest(f)
+            if key in replacements:
+                raise ValueError(f"Duplicate document in one partition: {part}/{f.name}")
+            if skip_unchanged and versions.get(key) == digest:
+                continue
+            loaded = self.loader.load_file(f, partition=part)
+            # Empty replacements must invalidate old hits, but a new empty file has no points.
+            if not loaded and key not in versions:
+                continue
+            pages.extend(loaded)
+            replacements[key] = digest
+            names.append(f.name)
 
-        chunks = self.chunker.chunk_documents(all_pages)
-        if not chunks:
-            print("[RagPipeline] No chunks produced.")
-            return 0
+        chunks = self.chunker.chunk_documents(pages)
+        # A/B_C.txt and A_B/C.txt must never share a point or RRF ID.
+        for c in chunks:
+            part, name = document_key(c.partition, c.source)
+            c.id = f"{part}/{name}/{c.page}/{c.char_start}"
 
-        texts = [c.content for c in chunks]
-        embeddings = self.embedding_engine.embed_texts(texts)
-
-        # Re-initialize only if not appending or index is missing
-        if not append or self.vector_store.index is None:
-            self.vector_store.initialize_new(dim=self.embedding_engine.dimension)
-
-        self.vector_store.add_chunks(chunks, embeddings)
-        self.vector_store.save()
-        self.bm25_retriever.fit(self.vector_store.chunks)
-
-        mode_str = "gia tăng" if append else "toàn bộ"
-        print(f"[Pipeline] Đã nạp {len(chunks)} chunks [{mode_str}] (Tổng kho: {self.vector_store.count}).")
-        return len(chunks)
+        if replacements or (root is not None and not append):
+            # Parse and embed before mutating the previous index.
+            dim = self.embedding_engine.dimension
+            if chunks:
+                vectors = self.embedding_engine.embed_texts([c.content for c in chunks])
+            else:
+                vectors = np.empty((0, dim), dtype=np.float32)
+            try:
+                if not append or self.vector_store.index is None:
+                    self.vector_store.initialize_new(dim=dim)
+                self.vector_store.add_chunks(chunks, vectors, replacements=replacements)
+                self.vector_store.save()
+            finally:
+                self.bm25_retriever.fit(self.vector_store.chunks)
+        return {
+            "new_files": names, "new_chunks": len(chunks),
+            "total_chunks": self.vector_store.count,
+        }
 
     def ingest_directory(
         self, dir_path: Union[str, Path] = RAW_DATA_DIR, incremental: bool = False
     ) -> Dict[str, Any]:
-        """
-        Ingests documents in a directory and any partition subdirectories.
-        If incremental=True: only ingests files that have NOT been indexed yet.
-        If incremental=False: full rebuild of all documents.
-        """
-        path = Path(dir_path)
-        all_files = [
-            f for f in path.rglob("*")
+        """Scan the default partition and its subdirectories, including changed files."""
+        root = Path(dir_path)
+        if not root.is_dir():
+            raise NotADirectoryError(root)
+        paths = sorted(
+            f for f in root.rglob("*")
             if f.is_file() and f.suffix.lower() in self.loader.SUPPORTED_EXTENSIONS
-            and not f.name.startswith(".") and not f.parent.name.startswith(".")
-        ]
-
-        if not all_files:
-            print(f"[RagPipeline] No supported files found in {dir_path}")
-            if not incremental:
-                self.vector_store.initialize_new(dim=self.embedding_engine.dimension)
-                self.vector_store.save()
-                self.bm25_retriever.fit([])
-            return {"new_files": [], "new_chunks": 0, "total_chunks": self.vector_store.count}
-
-        if incremental:
-            indexed_sources = self.vector_store.get_indexed_sources()
-            new_files = []
-            for f in all_files:
-                parent_name = f.parent.name
-                part = parent_name if parent_name != path.name and not parent_name.startswith(".") else "default"
-                source_key = f"{part.lower()}/{f.name}"
-                if (f.name not in indexed_sources and str(f) not in indexed_sources and source_key not in indexed_sources):
-                    new_files.append(f)
-
-            if not new_files:
-                print("[RagPipeline] All documents are already indexed. No new files to ingest.")
-                return {"new_files": [], "new_chunks": 0, "total_chunks": self.vector_store.count}
-
-            new_chunks_count = self.ingest_files(new_files, append=True)
-            return {
-                "new_files": [f.name for f in new_files],
-                "new_chunks": new_chunks_count,
-                "total_chunks": self.vector_store.count,
-            }
-        else:
-            total_chunks = self.ingest_files(all_files, append=False)
-            return {
-                "new_files": [f.name for f in all_files],
-                "new_chunks": total_chunks,
-                "total_chunks": self.vector_store.count,
-            }
+            and not any(p.startswith(".") for p in f.relative_to(root).parts)
+        )
+        return self._index_files(
+            paths, root=root, append=incremental, skip_unchanged=incremental
+        )
 
     def remove_document(self, filename: str, partition: Optional[str] = None) -> int:
         """
@@ -212,7 +178,7 @@ class RagPipeline:
     def query(
         self,
         question: str,
-        top_k: Optional[int] = None,
+        top_k: Optional[Union[int, str]] = None,
         similarity_threshold: Optional[float] = None,
         model_name: Optional[str] = None,
         gemini_key: Optional[str] = None,
@@ -224,7 +190,13 @@ class RagPipeline:
         Thread-safe: allows per-query parameter overrides without mutating global instance state.
         Supports targeted partition/collection retrieval filtering.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
+        # Support query(question, partition) and legacy query(question, top_k).
+        # The HTTP request schema still validates top_k as an integer.
+        if isinstance(top_k, str):
+            if partition is not None:
+                raise TypeError("partition supplied twice")
+            partition, top_k = top_k, None
 
         # Step 0: Chuẩn hóa câu hỏi
         normalized_q = clean_and_normalize_query(question)
@@ -240,7 +212,8 @@ class RagPipeline:
         search_query = normalized_q
 
         raw_k = top_k if (top_k is not None and top_k > 0) else self.top_k
-        k = min(5, max(1, raw_k))
+        # Giới hạn ba bằng chứng cuối cùng, kể cả khi API yêu cầu nhiều hơn.
+        k = min(3, max(1, raw_k))
         threshold = similarity_threshold if similarity_threshold is not None else self.similarity_threshold
 
         if not normalized_q:
@@ -284,10 +257,13 @@ class RagPipeline:
                 candidates=fused_candidates,
                 top_k=k,
             )
-            valid_chunks = []
-            for chunk, score in reranked_pairs:
-                chunk.score = score
-                valid_chunks.append(chunk)
+            # Giữ điểm riêng cho từng truy vấn, tránh sửa các chunk dùng chung của BM25.
+            ranked_chunks = [
+                chunk.model_copy(update={"score": score})
+                for chunk, score in reranked_pairs
+            ]
+            # Sắp trước khi đánh số để prompt và evidences dùng cùng một thứ tự.
+            valid_chunks = reorder_for_prompt(ranked_chunks)
             filtered_count = len(valid_chunks)
 
             # Tập bằng chứng minh bạch E
@@ -323,14 +299,16 @@ class RagPipeline:
             raw_answer, model_used = active_llm.generate_response(
                 prompt=user_prompt,
                 system_instruction=SYSTEM_PROMPT_ANTI_HALLUCINATION,
+                context_chunks_for_fallback=valid_chunks,
             )
             final_answer = raw_answer
 
-        latency = time.time() - start_time
+        latency = time.perf_counter() - start_time
 
         return RagResponse(
             question=question,
             answer=final_answer,
+            contexts=valid_chunks,
             evidences=evidences,
             latency_seconds=round(latency, 3),
             model_used=model_used,
